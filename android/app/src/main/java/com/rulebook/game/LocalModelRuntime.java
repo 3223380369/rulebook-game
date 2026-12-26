@@ -66,13 +66,15 @@ public class LocalModelRuntime {
         String prompt = "<|im_start|>system\n" + sys + "<|im_end|>\n"
                 + "<|im_start|>user\n" + (userPrompt == null ? "" : userPrompt) + "<|im_end|>\n"
                 + "<|im_start|>assistant\n";
-        long t0 = System.currentTimeMillis();
         String out = LlamaJni.nativeGenerate(session, prompt, maxTokens, (float) temperature);
-        long dt = System.currentTimeMillis() - t0;
-        if (dt > 0 && out != null && out.length() > 0) {
-            double approxTokens = out.length() * 0.62;
-            lastSpeedText = String.format("本机推理 %.1f tok/s", approxTokens / (dt / 1000.0));
-        }
+        try {
+            long[] st = LlamaJni.nativeLastStats(session);
+            if (st != null && st.length >= 5 && st[2] > 0 && st[4] > 0) {
+                double tps = st[2] / (st[4] / 1000.0);
+                lastSpeedText = String.format(java.util.Locale.US,
+                    "解码 %.1f tok/s · 前缀命中 %d/%d tok（预填仅 %d ms）", tps, st[0], st[1], st[3]);
+            }
+        } catch (Throwable ignored) {}
         return out == null ? "" : out.trim();
     }
 }

@@ -91,6 +91,16 @@ async def apply_preset(payload: dict = Body(...)):
     return {"ok": True, "config": CONFIG}
 
 
+@app.post("/api/models/connect-local-engine")
+def connect_local_engine_ep(payload: dict = Body(...)):
+    from .ai.provider import connect_openai_engine
+    res = connect_openai_engine(CONFIG, payload.get("base_url", ""), payload.get("api_key", ""))
+    if not res.get("ok"):
+        return JSONResponse({"error": res["error"]}, status_code=400)
+    save_models_config(CONFIG)
+    return res
+
+
 @app.post("/api/models/offline-mode")
 async def set_offline_mode(payload: dict = Body(...)):
     offline = bool(payload.get("offline", True))

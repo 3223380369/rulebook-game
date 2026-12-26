@@ -76,7 +76,7 @@ jobs:
           mv Rulebook-Android-APK/app-debug.apk Rulebook-Android.apk
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0-${{ github.run_number }}
+          tag_name: v1.2.0-${{ github.run_number }}
           name: 守则 v1.1.0 构建包 (#${{ github.run_number }})
           files: |
             Rulebook-Windows.zip

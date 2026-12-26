@@ -230,3 +230,7 @@ select, input[type="text"], input:not([type]) {
   .brand-sub { display: none; }
   .feed { height: 420px; }
 }
+.drawer-head { gap: 12px; align-items: flex-start; }
+.drawer-head h2 { flex: 1; min-width: 0; }
+.drawer-head button { flex-shrink: 0; white-space: nowrap; }
+.bind-bar input { max-width: 100%; box-sizing: border-box; }

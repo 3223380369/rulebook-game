@@ -173,3 +173,33 @@ rulebook/
 ```bash
 python tests/smoke_test.py
 ```
+
+
+---
+
+## 七、v1.2 新增：借鉴 PocketPal 原版与 MobiInfer 的端侧深度优化
+
+在参考 [a-ghorbani/pocketpal-ai](https://github.com/a-ghorbani/pocketpal-ai)（10.7k★ 原版）与 [IPADS-SAI/Mobiinfer-Android](https://github.com/IPADS-SAI/Mobiinfer-Android)（上海交大 IPADS 实验室端侧推理引擎）后，v1.2 加入了以下能力：
+
+### 1. KV 前缀缓存复用（手机本地推理提速核心）
+- 原版桥接每轮都 `llama_kv_cache_clear` 清空 KV，导致每句话都要从头重算几百 token 的提示词。
+- 现在 C++ JNI 桥自动保留提示词 KV，只淘汰并计算**分歧后缀**，生成完后清理回答 token、保留提示词缓存。
+- 模型面板实时显示精确指标：`解码 X tok/s · 前缀命中 N/M tok（预填仅 T ms）`。
+
+### 2. 一键接入 MobiInfer / PocketPal 的本机 API（让游戏吃到 Hexagon NPU 加速）
+- MobiInfer 与 PocketPal 原版都内置了 **OpenAI 兼容本地 API**（默认地址均为 `http://127.0.0.1:8080/v1`）。
+- 我们的 APK 通过内置 Python（httpx / urllib，**不携带浏览器 Origin 头**）直连 `127.0.0.1`，不受 PocketPal 网页跨域 `web_apps_off` 或 CORS 限制。
+- **用法**：
+  1. 在安卓手机上安装 MobiInfer（骁龙 8 Elite 等旗舰机可用 Hexagon NPU 跑 Qwen3 4B 甚至 35B-A3B MoE）或 PocketPal 官方包。
+  2. 在它们的 App 里**加载模型**，并开启**本地 API 服务**（MobiInfer 默认端口 8080，PocketPal 也在 8080）。若 PocketPal 设了 API Key 请记下；另外若长期挂着玩建议关闭 PocketPal 的 Auto Offload/Load 防止自动卸载。
+  3. 回到《守则》→「手机本机离线玩」→ 右上角「本地模型部署」→ 在「方案 C」点 **「连接并接管全部角色」**。
+  4. 游戏会自动调用 `/v1/models` 获取模型 ID，并把全部 6 个角色槽位切到该引擎。
+- 游戏请求会自动携带 `chat_template_kwargs: {"enable_thinking": false}` 关闭思考链（若引擎不支持返回 400 会自动去掉该字段重试），避免模型把 max_tokens 全耗在 `<think>` 里导致空回复。
+- 电脑浏览器也可以把地址填成手机局域网 IP（如 `http://192.168.1.20:8080/v1`，需在 MobiInfer/PocketPal 里开启允许局域网访问），让电脑游戏借用手机的 NPU。
+
+### 3. ModelScope 国内高速下载源 + 安卓内存压力自动卸载
+- 手机 GGUF 下载源顺序升级为：**ModelScope 魔搭（优先）→ hf-mirror → HuggingFace**，解决镜像偶发 429 和下载慢问题。
+- 重写 `MainActivity.onTrimMemory`：当 Android 系统报告内存吃紧（`TRIM_MEMORY_RUNNING_LOW`）时，在后台线程自动卸载驻留模型，避免游戏因 OOM 被系统强杀（借鉴 MobiInfer 弹性专家缓存与 PocketPal Auto Offload 思路）。
+
+### 4. 夜间广播与角色语音朗读（安卓系统离线 TTS）
+- 手机模式下顶部新增 **「语音朗读：关 / 开」** 按钮。开启后，夜间广播播报和幸存者新发言会通过安卓系统自带 TTS 用中文朗读出来（音调略压低营造怪谈氛围），零额外模型下载、离线可用。回到电脑版网页不会显示此按钮。

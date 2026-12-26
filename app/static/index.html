@@ -16,6 +16,7 @@
       <span class="brand-sub">RULEBOOK · 多模型怪谈协议</span>
     </div>
     <div class="top-actions">
+      <button id="btnTts" class="btn ghost hidden">语音朗读：关</button>
       <button id="btnModelPanel" class="btn ghost">本地模型部署 / 状态</button>
       <button id="btnBackLobby" class="btn ghost hidden">返回大厅</button>
     </div>
@@ -52,6 +53,16 @@
           <button id="btnOfflineMode" class="btn ghost sm">切为纯离线人格</button>
           <button id="btnBackOllama" class="btn ghost sm">恢复 Ollama 模型配置</button>
         </div>
+      </div>
+    </div>
+    <div class="deploy-card" style="max-width:1200px;margin:0 auto 12px;">
+      <h3>方案 C · 接入本机推理引擎 API（MobiInfer / PocketPal 原版，可吃 NPU / GPU 加速）</h3>
+      <p>适合旗舰手机（如骁龙 8 Elite）：先在 <b>MobiInfer</b> 或 <b>PocketPal</b> App 里加载模型并开启「本地 API 服务」（两者默认端口均为 <code>8080</code>），再点下方按钮。游戏从手机内置 Python 直连 127.0.0.1，不受网页跨域限制；也可填局域网 IP 让电脑网页连手机上的 NPU 模型。</p>
+      <div class="bind-bar" style="margin-bottom:0;">
+        <label>引擎接口地址 <input id="engineBaseUrl" size="28" value="http://127.0.0.1:8080/v1" /></label>
+        <label>API Key（没设留空） <input id="engineApiKey" size="16" type="password" placeholder="可留空" /></label>
+        <button id="btnConnectEngine" class="btn danger sm">连接并接管全部角色</button>
+        <span style="color:var(--muted);font-size:12px;">会自动识别当前加载的模型名，并关闭思考链防输出截断</span>
       </div>
     </div>
     <div id="taskLogs" class="task-logs"></div>

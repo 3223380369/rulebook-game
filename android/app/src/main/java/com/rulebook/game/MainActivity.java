@@ -7,11 +7,15 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.content.ComponentCallbacks2;
+import android.speech.tts.TextToSpeech;
+import java.util.Locale;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -47,6 +51,8 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private volatile boolean localServerReady = false;
     private long lastBack = 0;
+    private TextToSpeech tts;
+    private volatile boolean ttsReady = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -67,6 +73,18 @@ public class MainActivity extends Activity {
         ws.setBuiltInZoomControls(false);
         webView.setWebViewClient(new WebViewClient());
         webView.setWebChromeClient(new WebChromeClient());
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        try {
+            tts = new TextToSpeech(getApplicationContext(), status -> {
+                if (status == TextToSpeech.SUCCESS && tts != null) {
+                    int r = tts.setLanguage(Locale.CHINA);
+                    ttsReady = (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED);
+                    tts.setPitch(0.88f);
+                    tts.setSpeechRate(0.95f);
+                }
+            });
+            webView.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
+        } catch (Throwable ignored) {}
         root.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -238,10 +256,50 @@ public class MainActivity extends Activity {
         return super.onKeyDown(keyCode, event);
     }
 
+    /** 供网页调用的系统离线 TTS 桥（0 额外模型体积，借鉴 PocketPal 语音播报思路） */
+    public class TtsBridge {
+        @JavascriptInterface
+        public void speak(final String text) {
+            if (text == null) return;
+            runOnUiThread(() -> {
+                if (tts == null || !ttsReady) return;
+                String clean = text.replaceAll("[（(][^）)]{0,40}[）)]", "").replace("\n", "，").trim();
+                if (clean.length() > 160) clean = clean.substring(0, 160);
+                if (clean.isEmpty()) return;
+                try {
+                    tts.speak(clean, TextToSpeech.QUEUE_ADD, null, "rb_" + System.currentTimeMillis());
+                } catch (Throwable ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void stop() {
+            runOnUiThread(() -> {
+                try { if (tts != null) tts.stop(); } catch (Throwable ignored) {}
+            });
+        }
+    }
+
+    /** 借鉴 MobiInfer 弹性缓存与 PocketPal Auto Offload：系统内存吃紧时后台自动卸载驻留 GGUF */
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            new Thread(() -> {
+                try { LocalModelRuntime.getInstance().unloadAll(); } catch (Throwable ignored) {}
+            }).start();
+        }
+    }
+
     @Override
     protected void onDestroy() {
+        try {
+            if (tts != null) { tts.stop(); tts.shutdown(); }
+        } catch (Throwable ignored) {}
+        new Thread(() -> {
+            try { LocalModelRuntime.getInstance().unloadAll(); } catch (Throwable ignored) {}
+        }).start();
         super.onDestroy();
-        // 不强行杀本地 Python 进程，避免后台短暂切出时丢失模型加载状态
     }
 
 }

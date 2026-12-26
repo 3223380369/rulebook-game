@@ -28,9 +28,9 @@ MODELS_DIR.mkdir(parents=True, exist_ok=True)
 from app.engine.scenarios import SCENARIOS
 from app.engine.game import Game
 from app.ai.director import Director
-from app.ai.provider import probe_provider
+from app.ai.provider import probe_provider, connect_openai_engine
 
-VERSION = "1.1.0-mobile"
+VERSION = "1.2.0-mobile"
 
 
 def load_config() -> dict:
@@ -110,6 +110,7 @@ def _download_task(mode: str, provider: str = "android_local", selected_files: l
                 continue
             tmp = dest.with_suffix(".gguf.part")
             urls = [
+                f"https://modelscope.cn/models/{item['repo']}/resolve/master/{fname}",
                 f"https://hf-mirror.com/{item['repo']}/resolve/main/{fname}",
                 f"https://huggingface.co/{item['repo']}/resolve/main/{fname}",
             ]
@@ -284,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
                     if k in CONFIG["slots"] and isinstance(v, dict):
                         CONFIG["slots"][k].update(v)
                         # 选了 gguf 文件的槽位若文件存在自动切成 android_local
-                        if v.get("gguf_file"):
+                        if v.get("gguf_file") and not v.get("provider"):
                             CONFIG["slots"][k]["provider"] = "android_local"
             if "timeout_seconds" in payload:
                 CONFIG["timeout_seconds"] = payload["timeout_seconds"]
@@ -299,6 +300,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/models/preset":
                 save_config()
                 return self._send_json({"ok": True, "config": CONFIG})
+            if path == "/api/models/connect-local-engine":
+                res = connect_openai_engine(CONFIG, payload.get("base_url", ""), payload.get("api_key", ""))
+                if not res.get("ok"):
+                    return self._send_json({"error": res["error"]}, 400)
+                save_config()
+                return self._send_json(res)
+
             if path == "/api/models/offline-mode":
                 offline = bool(payload.get("offline", True))
                 for sc in CONFIG["slots"].values():

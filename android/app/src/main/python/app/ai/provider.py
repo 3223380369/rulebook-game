@@ -51,10 +51,17 @@ async def chat_once(slot_cfg: dict, messages: list[dict], global_cfg: dict) -> t
                 headers = {}
                 if slot_cfg.get("api_key"):
                     headers["Authorization"] = f"Bearer {slot_cfg['api_key']}"
-                r = await client.post(f"{base.rstrip('/')}/chat/completions", headers=headers, json={
+                body = {
                     "model": model, "messages": messages, "temperature": temp,
                     "max_tokens": max_tokens, "stream": False,
-                })
+                }
+                if slot_cfg.get("disable_thinking"):
+                    # PocketPal / llama.cpp 支持关闭思考链，避免 0.6B~4B 模型把输出预算烧在 <think> 上
+                    body["chat_template_kwargs"] = {"enable_thinking": False}
+                r = await client.post(f"{base.rstrip('/')}/chat/completions", headers=headers, json=body)
+                if r.status_code == 400 and "chat_template_kwargs" in body:
+                    body.pop("chat_template_kwargs", None)
+                    r = await client.post(f"{base.rstrip('/')}/chat/completions", headers=headers, json=body)
                 r.raise_for_status()
                 txt = r.json()["choices"][0]["message"]["content"]
                 return clean_text(txt), f"{provider}/{model}"
@@ -96,3 +103,37 @@ async def probe_provider(slot_cfg: dict, global_cfg: dict) -> dict[str, Any]:
                 return {"status": "online", "detail": "服务在线", "model": model}
     except Exception as e:  # noqa: BLE001
         return {"status": "offline", "detail": f"连接失败，本局将自动使用离线人格兜底（{type(e).__name__}）", "model": model}
+
+
+def connect_openai_engine(cfg: dict, base_url: str, api_key: str = "") -> dict:
+    """连接本机/局域网内的 OpenAI 兼容推理引擎（MobiInfer、PocketPal、llama-server 等）并接管全部槽位。
+
+    纯标准库实现，Android 内置服务端与 PC FastAPI 均可直接调用。
+    """
+    import json
+    import urllib.request
+
+    base = (base_url or "http://127.0.0.1:8080/v1").strip().rstrip("/")
+    hdrs = {"User-Agent": "Rulebook-Engine/1.2"}
+    if api_key:
+        hdrs["Authorization"] = f"Bearer {api_key}"
+    model_id = "default"
+    try:
+        req = urllib.request.Request(base + "/models", headers=hdrs)
+        with urllib.request.urlopen(req, timeout=6) as r:
+            mj = json.loads(r.read().decode("utf-8"))
+        items = mj.get("data") or []
+        if items and isinstance(items[0], dict) and items[0].get("id"):
+            model_id = str(items[0]["id"])
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"未连上 {base}（{type(e).__name__}: {e}）。请先确认该引擎已加载模型并开启「本地 API 服务」（MobiInfer / PocketPal 默认端口均为 8080）；若设了 API Key 请一并填写。"}
+
+    for k, sc in cfg["slots"].items():
+        sc["provider"] = "openai"
+        sc["base_url"] = base
+        sc["model"] = model_id
+        sc["api_key"] = api_key
+        sc["disable_thinking"] = True
+        sc["temperature"] = 0.85 if k != "host" else 0.75
+        sc["max_tokens"] = 220 if k != "host" else 260
+    return {"ok": True, "model_id": model_id, "base_url": base, "config": cfg}

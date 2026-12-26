@@ -4,6 +4,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include <chrono>
 #include "llama.h"
 #include "common.h"
 
@@ -16,6 +17,12 @@ struct Session {
     llama_model* model = nullptr;
     llama_context* ctx = nullptr;
     int n_ctx = 2048;
+    std::vector<llama_token> kv_prompt;  // 已驻留在 KV 缓存中的提示词 token，用于前缀复用
+    long last_cached = 0;
+    long last_prompt_n = 0;
+    long last_gen_tokens = 0;
+    long last_prefill_ms = 0;
+    long last_decode_ms = 0;
 };
 
 // 过滤非 BMP 的 4 字节 UTF-8 字符，避免 JNI NewStringUTF (Modified UTF-8) 出现乱码
@@ -82,7 +89,9 @@ Java_com_rulebook_game_LlamaJni_nativeGenerate(JNIEnv* env, jclass, jlong ptr, j
     if (!s || !s->ctx || !s->model) {
         return env->NewStringUTF("");
     }
-    llama_kv_cache_clear(s->ctx);
+    s->last_cached = 0; s->last_prompt_n = 0; s->last_gen_tokens = 0;
+    s->last_prefill_ms = 0; s->last_decode_ms = 0;
+
     const char* cstr = env->GetStringUTFChars(prompt, nullptr);
     std::string text(cstr);
     env->ReleaseStringUTFChars(prompt, cstr);
@@ -95,23 +104,47 @@ Java_com_rulebook_game_LlamaJni_nativeGenerate(JNIEnv* env, jclass, jlong ptr, j
         int overflow = static_cast<int>(tokens.size()) - (n_ctx - 64);
         tokens.erase(tokens.begin(), tokens.begin() + overflow);
     }
-    int budget = std::max(16, std::min(static_cast<int>(maxTokens), n_ctx - static_cast<int>(tokens.size()) - 8));
-    if (budget < 16) budget = 16;
 
-    llama_batch batch = llama_batch_init(static_cast<int>(tokens.size()) + 4, 0, 1);
-    for (size_t i = 0; i < tokens.size(); ++i) {
-        batch.token[i] = tokens[i];
-        batch.pos[i] = static_cast<llama_pos>(i);
-        batch.n_seq_id[i] = 1;
-        batch.seq_id[i][0] = 0;
-        batch.logits[i] = (i == tokens.size() - 1) ? 1 : 0;
+    // 计算与上次提示词的最长公共前缀（LCP），只淘汰并预填充分歧后缀（借鉴 MobiInfer 前缀缓存复用）
+    llama_pos pos_max = llama_kv_cache_seq_pos_max(s->ctx, 0);
+    if (s->kv_prompt.empty() != (pos_max < 0) ||
+        (!s->kv_prompt.empty() && pos_max != static_cast<llama_pos>(s->kv_prompt.size() - 1))) {
+        llama_kv_cache_clear(s->ctx);
+        s->kv_prompt.clear();
     }
-    batch.n_tokens = static_cast<int>(tokens.size());
+    size_t lcp = 0;
+    size_t min_sz = std::min(s->kv_prompt.size(), tokens.size());
+    while (lcp < min_sz && s->kv_prompt[lcp] == tokens[lcp]) ++lcp;
+    // 至少保留末尾 1 个 token 重新计算以拿到最新 logits
+    if (lcp >= tokens.size()) lcp = tokens.size() - 1;
+    if (lcp < s->kv_prompt.size()) {
+        llama_kv_cache_seq_rm(s->ctx, 0, static_cast<llama_pos>(lcp), -1);
+    }
+    s->last_cached = static_cast<long>(lcp);
+    s->last_prompt_n = static_cast<long>(tokens.size());
+
+    int budget = std::max(16, std::min(static_cast<int>(maxTokens), n_ctx - static_cast<int>(tokens.size()) - 8));
+
+    auto t_pre0 = std::chrono::steady_clock::now();
+    int n_suffix = static_cast<int>(tokens.size()) - static_cast<int>(lcp);
+    llama_batch batch = llama_batch_init(n_suffix + 4, 0, 1);
+    for (int j = 0; j < n_suffix; ++j) {
+        batch.token[j] = tokens[lcp + j];
+        batch.pos[j] = static_cast<llama_pos>(lcp + j);
+        batch.n_seq_id[j] = 1;
+        batch.seq_id[j][0] = 0;
+        batch.logits[j] = (j == n_suffix - 1) ? 1 : 0;
+    }
+    batch.n_tokens = n_suffix;
     if (llama_decode(s->ctx, batch) != 0) {
         LOGE("prompt decode failed");
         llama_batch_free(batch);
+        llama_kv_cache_clear(s->ctx);
+        s->kv_prompt.clear();
         return env->NewStringUTF("");
     }
+    auto t_pre1 = std::chrono::steady_clock::now();
+    s->last_prefill_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t_pre1 - t_pre0).count();
 
     auto sparams = llama_sampler_chain_default_params();
     sparams.no_perf = true;
@@ -138,8 +171,8 @@ Java_com_rulebook_game_LlamaJni_nativeGenerate(JNIEnv* env, jclass, jlong ptr, j
             break;
         }
         output += piece;
+        s->last_gen_tokens++;
 
-        // 换行两次后若已很长，或遇到结束停顿标点，适度收尾（怪谈台词要短）
         if (step > 12 && (output.size() > static_cast<size_t>(maxTokens * 3))) {
             break;
         }
@@ -152,13 +185,32 @@ Java_com_rulebook_game_LlamaJni_nativeGenerate(JNIEnv* env, jclass, jlong ptr, j
             break;
         }
     }
+    auto t_dec1 = std::chrono::steady_clock::now();
+    s->last_decode_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t_dec1 - t_pre1).count();
 
     llama_sampler_free(smpl);
     llama_batch_free(batch);
-    llama_kv_cache_clear(s->ctx);
+    // 淘汰生成的回答 token，保留提示词 KV 供下一轮复用
+    llama_kv_cache_seq_rm(s->ctx, 0, static_cast<llama_pos>(tokens.size()), -1);
+    s->kv_prompt = tokens;
+
     std::string clean = sanitize_for_jni(output);
-    LOGI("generated chars=%zu", clean.size());
+    LOGI("generated chars=%zu cached_prefix=%ld/%ld prefill=%ldms decode=%ldms",
+         clean.size(), s->last_cached, s->last_prompt_n, s->last_prefill_ms, s->last_decode_ms);
     return env->NewStringUTF(clean.c_str());
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_rulebook_game_LlamaJni_nativeLastStats(JNIEnv* env, jclass, jlong ptr) {
+    jlong arr[5] = {0, 0, 0, 0, 0};
+    auto* s = reinterpret_cast<Session*>(ptr);
+    if (s) {
+        arr[0] = s->last_cached; arr[1] = s->last_prompt_n; arr[2] = s->last_gen_tokens;
+        arr[3] = s->last_prefill_ms; arr[4] = s->last_decode_ms;
+    }
+    jlongArray res = env->NewLongArray(5);
+    if (res) env->SetLongArrayRegion(res, 0, 5, arr);
+    return res;
 }
 
 extern "C" JNIEXPORT void JNICALL

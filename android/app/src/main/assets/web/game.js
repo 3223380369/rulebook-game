@@ -17,6 +17,9 @@
   let currentFilter = "all";
   let lastLogId = 0;
   let pollTimer = null;
+  let ttsEnabled = false;
+  let spokenGameId = null;
+  let spokenCount = 0;
 
   function toast(msg) {
     const el = $("toast");
@@ -309,6 +312,43 @@
       feed.appendChild(b);
     }
     if (forceScroll || nearBottom) feed.scrollTop = feed.scrollHeight;
+    handleTtsSpeak();
+  }
+
+  function handleTtsSpeak() {
+    if (!window.AndroidTTS || !game) return;
+    if (ttsEnabled) {
+      if (spokenGameId !== game.id) { spokenGameId = game.id; spokenCount = game.logs.length; return; }
+      if (game.logs.length > spokenCount) {
+        const fresh = game.logs.slice(spokenCount);
+        fresh.filter((l) => l.kind === "narration" || (l.kind === "chat" && l.speaker && !l.speaker.startsWith("你")))
+          .slice(-3).forEach((l) => {
+            try {
+              window.AndroidTTS.speak(l.kind === "chat" ? (l.speaker + "。" + l.text) : l.text);
+            } catch (_) {}
+          });
+        spokenCount = game.logs.length;
+      }
+    } else {
+      spokenGameId = game.id;
+      spokenCount = game.logs.length;
+    }
+  }
+
+  if (window.AndroidTTS) {
+    const tb = $("btnTts");
+    tb.classList.remove("hidden");
+    tb.onclick = () => {
+      ttsEnabled = !ttsEnabled;
+      tb.textContent = ttsEnabled ? "语音朗读：开" : "语音朗读：关";
+      tb.classList.toggle("danger", ttsEnabled);
+      if (ttsEnabled) {
+        if (game) { spokenGameId = game.id; spokenCount = game.logs.length; }
+        try { window.AndroidTTS.speak("夜间广播语音已开启。请遵守墙上的守则。"); } catch (_) {}
+      } else {
+        try { window.AndroidTTS.stop(); } catch (_) {}
+      }
+    };
   }
 
   async function doAction(payload) {
@@ -374,7 +414,7 @@
       const isMobile = ov.runtime_mode === "android_local";
       if (isMobile) {
         const dls = (ov.phone_models_downloaded || []).map((d) => `${d.name}（${d.mb}MB）`).join("、") || "尚未下载模型（当前用离线人格）";
-        $("engineOverview").innerHTML = `<b style="color:#79d68c">当前为「手机本机离线模式」</b> · llama.cpp 原生引擎直接跑在手机 CPU 上，无需电脑。${ov.phone_speed ? " · 最近 " + esc(ov.phone_speed) : ""}<br>手机已下载模型：${esc(dls)}`;
+        $("engineOverview").innerHTML = `<b style="color:#79d68c">当前为「手机本机离线模式」</b> · llama.cpp 原生引擎在手机本地推理（已启用 KV 前缀缓存加速）。${ov.phone_speed ? "<br>最近性能：" + esc(ov.phone_speed) : ""}<br>手机已下载模型：${esc(dls)}<br><span style="color:#c5ab77">想要 NPU 加速或大模型演技？看下方「方案 C」接入 MobiInfer / PocketPal 的本机 API。</span>`;
       } else $("engineOverview").innerHTML =
         `Ollama 服务：${ov.ollama_running ? '<b style="color:#79d68c">已在线运行</b>' : '<b style="color:#e97c7c">未检测到</b>'} ` +
         `${ov.ollama_models.length ? "（已安装：" + ov.ollama_models.map(esc).join("、") + "）" : ""}<br>` +
@@ -393,7 +433,7 @@
         tr.innerHTML = `
           <td><b>${esc(slotNames[slot] || slot)}</b></td>
           <td><select data-slot="${slot}" data-field="provider">
-            ${(modelsData.overview.runtime_mode === "android_local" ? ["android_local", "mock"] : ["ollama", "llamacpp", "openai", "mock"]).map((opt) => `<option value="${opt}" ${sc.provider === opt ? "selected" : ""}>${opt}</option>`).join("")}
+            ${(modelsData.overview.runtime_mode === "android_local" ? [["android_local","手机内置引擎"],["openai","外部API(MobiInfer/PocketPal)"],["mock","离线人格"]] : [["ollama","ollama"],["llamacpp","llamacpp"],["openai","openai"],["mock","mock"]]).map((it) => { const v = Array.isArray(it) ? it[0] : it; const lb = Array.isArray(it) ? it[1] : it; return `<option value="${v}" ${sc.provider === v ? "selected" : ""}>${lb}</option>`; }).join("")}
           </select></td>
           <td><input data-slot="${slot}" data-field="model" value="${esc(sc.model)}" /></td>
           <td><input data-slot="${slot}" data-field="base_url" value="${esc(sc.base_url || "")}" placeholder="llamacpp/openai 模式填 http://127.0.0.1:端口/v1" /></td>
@@ -442,6 +482,26 @@
       setTimeout(refreshModels, 1500);
     };
   });
+
+  $("btnConnectEngine").onclick = async () => {
+    const btn = $("btnConnectEngine");
+    btn.disabled = true;
+    btn.textContent = "正在连接本机引擎…";
+    try {
+      const r = await api("/api/models/connect-local-engine", "POST", {
+        base_url: $("engineBaseUrl").value.trim(),
+        api_key: $("engineApiKey").value.trim(),
+      });
+      toast("已连接引擎模型「" + r.model_id + "」，全部角色已切换到该引擎！");
+      await refreshModels();
+      refreshLobbyModelStatus();
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "连接并接管全部角色";
+    }
+  };
 
   $("btnOfflineMode").onclick = async () => {
     await api("/api/models/offline-mode", "POST", { offline: true });
