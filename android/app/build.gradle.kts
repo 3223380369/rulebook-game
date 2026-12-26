@@ -22,9 +22,9 @@ android {
     signingConfigs {
         create("rulebook") {
             storeFile = file("../rulebook.keystore")
-            storePassword = "rulebook2024"
+            storePassword = "rulebook2026"
             keyAlias = "rulebook"
-            keyPassword = "rulebook2024"
+            keyPassword = "rulebook2026"
         }
     }
 
