@@ -46,6 +46,7 @@ class AppRepository private constructor(context: Context) {
     fun init() {
         modelsDir.mkdirs()
         com.rulebook.game.native.LocalModelRuntime.setModelsDir(modelsDir) // v2.0.1：注入模型目录供 JNI 解析绝对路径
+        com.rulebook.game.engine.Tunables.adaptToDevice(DeviceProfile.detect(appContext).ramGb) // v2.0.2：上下文按内存自适应
         copyFactoryConfigIfNeeded()
         config.load(userCfgFile, factoryCfgFile, modelsDir, PhoneCatalog.DEFAULT_GGUF_MAP)
         modelsJsonActive(true)

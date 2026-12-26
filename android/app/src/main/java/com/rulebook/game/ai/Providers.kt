@@ -25,7 +25,6 @@ data class SlotConfig(
 data class ProbeResult(val status: String, val detail: String)
 
 object Providers {
-    private const val TIMEOUT_MS = 120_000
 
     /** 单轮对话补全（非流式，游戏对话均为短文本）。返回 (文本, 模型标签)。 */
     fun chatOnce(slot: SlotConfig, messages: List<ChatMessage>, global: JSONObject?): Pair<String, String> {
@@ -40,7 +39,7 @@ object Providers {
     private fun chatLocal(slot: SlotConfig, messages: List<ChatMessage>, global: JSONObject?): Pair<String, String> {
         val sys = messages.firstOrNull { it.role == "system" }?.content ?: ""
         val user = messages.lastOrNull { it.role == "user" }?.content ?: ""
-        val maxTokens = global?.optInt("llama_max_tokens", 260) ?: 260
+        val maxTokens = com.rulebook.game.engine.Tunables.llamaMaxTokens
         val text = com.rulebook.game.native.LocalModelRuntime
             .generateBlocking(slot.ggufFile, sys, user, maxTokens)
             ?: throw LlmException("本机 llama.cpp 引擎返回空结果（模型未加载或内存不足）")
@@ -55,8 +54,8 @@ object Providers {
         val body = JSONObject().apply {
             put("model", slot.model.ifEmpty { "local-model" })
             put("stream", false)
-            put("temperature", global?.optDouble("openai_temperature", 0.85) ?: 0.85)
-            put("max_tokens", global?.optInt("openai_max_tokens", 300) ?: 300)
+            put("temperature", com.rulebook.game.engine.Tunables.openaiTemperature)
+            put("max_tokens", com.rulebook.game.engine.Tunables.openaiMaxTokens)
             val arr = JSONArray()
             for (m in messages) {
                 if (m.role == "system") {
@@ -140,7 +139,7 @@ object Providers {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = method
         conn.connectTimeout = 8000
-        conn.readTimeout = TIMEOUT_MS
+        conn.readTimeout = com.rulebook.game.engine.Tunables.httpTimeoutMs
         return conn
     }
 }

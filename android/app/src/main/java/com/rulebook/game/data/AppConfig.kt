@@ -1,11 +1,14 @@
 package com.rulebook.game.data
 
 import com.rulebook.game.ai.SlotConfig
-import org.json.JSONArray
+import com.rulebook.game.engine.Tunables
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 import java.io.File
 
-/** 应用配置（对应 android_server.py 的 CONFIG：6 槽位 + 全局参数 + JSON 持久化） */
+/** 应用配置（对应 android_server.py 的 CONFIG：6 槽位 + 全局参数 + JSON 持久化）
+ *  v2.0.2：加入 configVersion 状态流——槽位修改后 UI 自动重组，彻底解决"点了没反应"。 */
 class AppConfig {
     val slots: MutableMap<String, SlotConfig> = linkedMapOf(
         "host" to SlotConfig(provider = "mock", model = "离线主持人"),
@@ -15,10 +18,24 @@ class AppConfig {
         "survivor_4" to SlotConfig(provider = "mock", model = "离线人格·苏叶"),
         "survivor_5" to SlotConfig(provider = "mock", model = "离线人格·阿凯"),
     )
+
+    private val _version = MutableStateFlow(0L)
+    val version: StateFlow<Long> = _version
+
+    @Volatile
     var rawGlobal: JSONObject = JSONObject()
+        private set
 
     @Volatile
     var modelsJsonActive: Boolean = false
+
+    /** 槽位修改的唯一入口：更新 + bump 版本（UI 收集此流自动重组） */
+    fun updateSlot(slot: String, cfg: SlotConfig) {
+        slots[slot] = cfg
+        bump()
+    }
+
+    fun bump() { _version.value = System.currentTimeMillis() }
 
     // ---------- 持久化 ----------
     fun load(userCfg: File, factoryCfg: File, modelsDir: File, defaultGguf: Map<String, String>) {
@@ -35,7 +52,6 @@ class AppConfig {
         for (key in slots.keys) {
             val sc = slotsJson.optJSONObject(key)
             if (sc == null) {
-                // 出厂默认里非 mock 槽位在手机首启时映射为本机/离线
                 val prov = slots[key]!!.provider
                 if (!fromSaved && prov != "mock" && prov != "android_local") {
                     slots[key] = slots[key]!!.copy(provider = "mock")
@@ -54,11 +70,14 @@ class AppConfig {
             }
             slots[key] = cfg
         }
-        json.optJSONObject("global")?.let { rawGlobal = it }
+        rawGlobal = json.optJSONObject("global") ?: JSONObject()
+        Tunables.applyFromGlobal(rawGlobal)
+        bump()
     }
 
     fun save(userCfg: File) {
         try {
+            rawGlobal = Tunables.toGlobalJson() // 参数中心回写
             userCfg.parentFile?.mkdirs()
             val root = JSONObject()
             val slotsJson = JSONObject()
@@ -75,6 +94,7 @@ class AppConfig {
             val tmp = File(userCfg.parentFile, userCfg.name + ".part")
             tmp.writeText(root.toString(2))
             tmp.renameTo(userCfg)
+            bump()
         } catch (_: Exception) {
         }
     }
@@ -83,6 +103,7 @@ class AppConfig {
         for ((k, v) in slots) {
             slots[k] = v.copy(provider = if (offline) "mock" else "android_local")
         }
+        bump()
     }
 
     fun allMock(): Boolean = slots.values.all { it.provider == "mock" }

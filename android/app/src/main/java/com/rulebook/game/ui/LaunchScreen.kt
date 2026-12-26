@@ -32,7 +32,7 @@ fun LaunchScreen(
     var status by remember { mutableStateOf("") }
     var lastCrash by remember { mutableStateOf(CrashGuard.last(ctx)) }
     var starting by remember { mutableStateOf(false) }
-    var url by remember { mutableStateOf("http://192.168.1.100:8787") }
+    var url by remember { mutableStateOf(com.rulebook.game.engine.Tunables.DEFAULT_PC_URL) }
     val profile = remember { com.rulebook.game.data.DeviceProfile.detect(ctx) }
 
     Column(

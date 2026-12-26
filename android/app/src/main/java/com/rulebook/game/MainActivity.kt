@@ -245,8 +245,8 @@ class MainActivity : ComponentActivity() {
                     val r = tts!!.setLanguage(java.util.Locale.CHINA)
                     ttsReady = r != android.speech.tts.TextToSpeech.LANG_MISSING_DATA &&
                         r != android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED
-                    tts!!.setPitch(0.88f)
-                    tts!!.setSpeechRate(0.95f)
+                    tts!!.setPitch(com.rulebook.game.engine.Tunables.ttsPitch.toFloat())
+                    tts!!.setSpeechRate(com.rulebook.game.engine.Tunables.ttsRate.toFloat())
                 }
             }
         } catch (_: Throwable) {}

@@ -12,8 +12,8 @@ import java.util.concurrent.Executors
  *  - 保留 tokens/s 速度统计（数据来自 C++ nativeLastStats） */
 object LocalModelRuntime {
     private const val TAG = "RulebookLlama"
-    private const val N_THREADS = 4
-    private const val N_CTX = 4096
+    private val N_THREADS get() = com.rulebook.game.engine.Tunables.llamaThreads
+    private val N_CTX get() = com.rulebook.game.engine.Tunables.llamaCtxSize
 
     @Volatile
     private var backendInited = false
