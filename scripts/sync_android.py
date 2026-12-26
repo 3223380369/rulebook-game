@@ -21,8 +21,15 @@ def main():
         ignore=shutil.ignore_patterns("__pycache__", "static", "*.pyc"),
     )
     DST_WEB.mkdir(parents=True, exist_ok=True)
-    for name in ("index.html", "style.css", "game.js"):
-        shutil.copy2(APP_PKG / "static" / name, DST_WEB / name)
+    for name in ("index.html", "style.css", "game.js", "favicon.png", "favicon.ico"):
+        src = APP_PKG / "static" / name
+        if src.exists():
+            shutil.copy2(src, DST_WEB / name)
+    font_dst = DST_WEB / "fonts"
+    font_dst.mkdir(parents=True, exist_ok=True)
+    font_src = APP_PKG / "static" / "fonts" / "ui.ttf"
+    if font_src.exists():
+        shutil.copy2(font_src, font_dst / "ui.ttf")
     shutil.copy2(APP_PKG / "models_config.json", DST_CFG / "models_config.json")
 
     # Android 打包时排除包内非代码的大 JSON（默认模型配置已放 assets，构建时同步到文件目录）

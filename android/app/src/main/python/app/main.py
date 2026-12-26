@@ -13,16 +13,16 @@ from app.config import STATIC_DIR, DEFAULT_PORT, load_models_config, save_models
 from app.engine.scenarios import SCENARIOS
 from app.engine.game import Game
 from app.ai.director import Director
-from app.ai.provider import probe_provider
+from app.ai.provider import probe_provider, probe_slots
 from app.models.manager import engine_overview, run_auto_setup
 
-VERSION = "1.0.0"
+VERSION = "1.3.0"
 
 CONFIG = load_models_config()
 DIRECTOR = Director(CONFIG)
 GAMES: dict[str, Game] = {}
 
-app = FastAPI(title="守则 · 规则怪谈多模型游戏", version=VERSION)
+app = FastAPI(title="诡夜守则 · 规则怪谈多模型游戏", version=VERSION)
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_credentials=False,
     allow_methods=["*"], allow_headers=["*"],
@@ -33,6 +33,24 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 @app.get("/")
 async def index():
     return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+@app.get("/favicon.ico")
+async def favicon_ico():
+    from fastapi import HTTPException
+    p = STATIC_DIR / "favicon.ico"
+    if not p.exists():
+        raise HTTPException(status_code=404)
+    return FileResponse(str(p), media_type="image/x-icon")
+
+
+@app.get("/favicon.png")
+async def favicon_png():
+    from fastapi import HTTPException
+    p = STATIC_DIR / "favicon.png"
+    if not p.exists():
+        raise HTTPException(status_code=404)
+    return FileResponse(str(p), media_type="image/png")
 
 
 @app.get("/api/health")
@@ -47,10 +65,10 @@ async def templates():
 
 @app.get("/api/models")
 async def get_models():
-    probes = await asyncio.gather(*(probe_provider(sc, CONFIG) for sc in CONFIG["slots"].values()))
+    probes = await probe_slots(CONFIG)
     return {
         "config": CONFIG,
-        "probes": dict(zip(CONFIG["slots"].keys(), probes)),
+        "probes": probes,
         "overview": await engine_overview(CONFIG),
         "user_config_path": str(USER_MODELS_JSON),
     }
@@ -79,6 +97,8 @@ async def apply_preset(payload: dict = Body(...)):
     if name == "quick_dual_model":
         assign = preset["assignment"] if preset else {}
         for s, m in assign.items():
+            if s not in CONFIG["slots"]:
+                continue
             CONFIG["slots"][s]["model"] = m
             # 同步 GGUF 仓库映射，避免 llama.cpp 模式下拿错权重
             if m.startswith("qwen2.5:3b"):

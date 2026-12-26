@@ -164,7 +164,8 @@
     $("roomNow").textContent = "当前：" + game.current_room_name;
     $("cluesNum").textContent = game.clues;
     $("anoHint").textContent = game.n_anomaly_alive + " 个仍在场";
-    $("offlineNotice").classList.toggle("hidden", !(game.model_summary && game.phase !== "ended"));
+    const hasOfflinePlayers = (game.ai_players || []).some((p) => p.provider === "mock" || p.health === "离线人格兜底");
+    $("offlineNotice").classList.toggle("hidden", !(hasOfflinePlayers && game.phase !== "ended"));
 
     // 房间列表
     const rl = $("roomList");
@@ -412,35 +413,70 @@
       modelsData = await api("/api/models");
       const ov = modelsData.overview;
       const isMobile = ov.runtime_mode === "android_local";
+      if ($("pcCardOllama")) $("pcCardOllama").style.display = isMobile ? "none" : "";
+      if ($("pcCardLlama")) $("pcCardLlama").style.display = isMobile ? "none" : "";
+      if ($("mobileCardModels")) $("mobileCardModels").style.display = isMobile ? "block" : "none";
+      if ($("btnBackOllama")) $("btnBackOllama").textContent = isMobile ? "恢复手机本地模型" : "恢复 Ollama 模型配置";
+
       if (isMobile) {
         const dls = (ov.phone_models_downloaded || []).map((d) => `${d.name}（${d.mb}MB）`).join("、") || "尚未下载模型（当前用离线人格）";
-        $("engineOverview").innerHTML = `<b style="color:#79d68c">当前为「手机本机离线模式」</b> · llama.cpp 原生引擎在手机本地推理（已启用 KV 前缀缓存加速）。${ov.phone_speed ? "<br>最近性能：" + esc(ov.phone_speed) : ""}<br>手机已下载模型：${esc(dls)}<br><span style="color:#c5ab77">想要 NPU 加速或大模型演技？看下方「方案 C」接入 MobiInfer / PocketPal 的本机 API。</span>`;
+        const freeTxt = ov.phone_free_gb >= 0 ? ` · 剩余存储 ${ov.phone_free_gb}GB` : "";
+        $("engineOverview").innerHTML = `<b style="color:#79d68c">当前为「手机本机离线模式」</b> · llama.cpp 原生引擎在手机本地推理（Q8_0 KV 缓存 + 前缀复用 + 内存预检）。${ov.phone_speed ? "<br>最近性能：" + esc(ov.phone_speed) : ""}<br>手机已下载模型：${esc(dls)}${freeTxt}<br><span style="color:#c5ab77">想要 NPU 加速或大模型演技？看下方「方案 C」接入 MobiInfer / PocketPal 的本机 API。</span>`;
       } else $("engineOverview").innerHTML =
         `Ollama 服务：${ov.ollama_running ? '<b style="color:#79d68c">已在线运行</b>' : '<b style="color:#e97c7c">未检测到</b>'} ` +
         `${ov.ollama_models.length ? "（已安装：" + ov.ollama_models.map(esc).join("、") + "）" : ""}<br>` +
         `llama.cpp 运行时：${ov.llama_binary ? esc(ov.llama_binary) : "尚未下载（可点下方一键自动下载）"} · 正在运行的本地模型进程端口：[${ov.running_servers.join(", ")}]`;
 
       const body = $("modelTableBody");
-      body.innerHTML = "";
-      const slotNames = {
-        host: "主持人·旁白", survivor_1: "林晚·护士", survivor_2: "陈默·程序员",
-        survivor_3: "老周·保安", survivor_4: "苏叶·研究生", survivor_5: "阿凯·骑手"
-      };
-      for (const [slot, sc] of Object.entries(modelsData.config.slots)) {
-        const p = modelsData.probes[slot] || {};
-        const tr = document.createElement("tr");
-        const statusColor = p.status === "online" ? "#79d68c" : (p.status === "mock" ? "#c5ab77" : "#e9a67c");
-        tr.innerHTML = `
-          <td><b>${esc(slotNames[slot] || slot)}</b></td>
-          <td><select data-slot="${slot}" data-field="provider">
-            ${(modelsData.overview.runtime_mode === "android_local" ? [["android_local","手机内置引擎"],["openai","外部API(MobiInfer/PocketPal)"],["mock","离线人格"]] : [["ollama","ollama"],["llamacpp","llamacpp"],["openai","openai"],["mock","mock"]]).map((it) => { const v = Array.isArray(it) ? it[0] : it; const lb = Array.isArray(it) ? it[1] : it; return `<option value="${v}" ${sc.provider === v ? "selected" : ""}>${lb}</option>`; }).join("")}
-          </select></td>
-          <td><input data-slot="${slot}" data-field="model" value="${esc(sc.model)}" /></td>
-          <td><input data-slot="${slot}" data-field="base_url" value="${esc(sc.base_url || "")}" placeholder="llamacpp/openai 模式填 http://127.0.0.1:端口/v1" /></td>
-          <td style="color:${statusColor}">${esc(p.detail || "")}</td>`;
-        body.appendChild(tr);
+      // 防止抽屉 4 秒定时刷新在用户输入框打字时重建表格清空输入内容
+      const userTypingInTable = body.contains(document.activeElement);
+      if (!userTypingInTable) {
+        body.innerHTML = "";
+        const slotNames = {
+          host: "主持人·旁白", survivor_1: "林晚·护士", survivor_2: "陈默·程序员",
+          survivor_3: "老周·保安", survivor_4: "苏叶·研究生", survivor_5: "阿凯·骑手"
+        };
+        const downloadedSet = new Set((ov.phone_models_downloaded || []).map((d) => d.name));
+        for (const [slot, sc] of Object.entries(modelsData.config.slots)) {
+          const p = modelsData.probes[slot] || {};
+          const tr = document.createElement("tr");
+          const statusColor = p.status === "online" ? "#79d68c" : (p.status === "mock" ? "#c5ab77" : "#e9a67c");
+          const provOptions = isMobile
+            ? [["android_local", "手机内置引擎"], ["openai", "外部API(MobiInfer/PocketPal)"], ["mock", "离线人格"]]
+            : [["ollama", "ollama"], ["llamacpp", "llamacpp"], ["openai", "openai"], ["mock", "mock"]];
+          const provHtml = provOptions.map((it) => `<option value="${it[0]}" ${sc.provider === it[0] ? "selected" : ""}>${it[1]}</option>`).join("");
+
+          let modelCell = "";
+          if (isMobile && sc.provider === "android_local") {
+            const opts = [];
+            const curGguf = sc.gguf_file || "";
+            const allGguf = Array.from(new Set([...(ov.phone_models_downloaded || []).map((d) => d.name), ...((ov.phone_model_catalog || []).map((c) => c.gguf_file)), curGguf].filter(Boolean)));
+            allGguf.forEach((g) => {
+              const has = downloadedSet.has(g);
+              opts.push(`<option value="${esc(g)}" ${g === curGguf ? "selected" : ""} ${has ? "" : "disabled"}>${esc(g)}${has ? "" : "（未下载）"}</option>`);
+            });
+            modelCell = `<select data-slot="${slot}" data-field="gguf_file">${opts.join("")}</select>`;
+          } else {
+            modelCell = `<input data-slot="${slot}" data-field="model" value="${esc(sc.model)}" />`;
+          }
+
+          const urlCell = (isMobile && (sc.provider === "android_local" || sc.provider === "mock"))
+            ? `<input data-slot="${slot}" data-field="base_url" value="${esc(sc.base_url || "")}" placeholder="手机内置引擎无需填地址" disabled style="opacity:.5;" />`
+            : `<input data-slot="${slot}" data-field="base_url" value="${esc(sc.base_url || "")}" placeholder="http://127.0.0.1:8080/v1" />`;
+
+          tr.innerHTML = `
+            <td><b>${esc(slotNames[slot] || slot)}</b></td>
+            <td><select data-slot="${slot}" data-field="provider">${provHtml}</select></td>
+            <td>${modelCell}</td>
+            <td>${urlCell}</td>
+            <td><input type="password" data-slot="${slot}" data-field="api_key" value="${esc(sc.api_key || "")}" placeholder="无则留空" style="width:110px;" /></td>
+            <td style="color:${statusColor}" class="probe-cell">${esc(p.detail || "")}</td>`;
+          body.appendChild(tr);
+        }
       }
-      $("ollamaUrlInput").value = modelsData.config.ollama_url || "http://127.0.0.1:11434";
+      if (document.activeElement !== $("ollamaUrlInput")) {
+        $("ollamaUrlInput").value = modelsData.config.ollama_url || "http://127.0.0.1:11434";
+      }
 
       const tasks = Object.values(ov.tasks || {}).sort((a, b) => b.started - a.started);
       if (tasks.length) {
@@ -465,6 +501,10 @@
     });
     for (const s of Object.keys(slots)) {
       if (!slots[s].base_url) delete slots[s].base_url;
+      if (slots[s].gguf_file && !slots[s].model) {
+        const fn = slots[s].gguf_file;
+        slots[s].model = fn.endsWith(".gguf") ? fn.slice(0, -5) : fn;
+      }
     }
     await api("/api/models", "PUT", { slots, ollama_url: $("ollamaUrlInput").value.trim() });
     toast("模型绑定配置已保存，立即生效！");
@@ -483,6 +523,24 @@
     };
   });
 
+  document.querySelectorAll("[data-msetup]").forEach((b) => {
+    b.onclick = async () => {
+      const mode = b.dataset.msetup;
+      if (mode === "full" && !confirm("全部三档包含 3B 模型（总计约 3.5GB），手机剩余存储需 ≥4GB 且内存建议 ≥8GB。继续吗？")) return;
+      await api("/api/models/setup", "POST", { provider: "android_local", mode });
+      toast("手机本机模型下载已启动，在下方日志查看进度；下完会自动绑定角色。");
+      setTimeout(refreshModels, 1200);
+    };
+  });
+
+  document.querySelectorAll("[data-mfile]").forEach((b) => {
+    b.onclick = async () => {
+      await api("/api/models/setup", "POST", { provider: "android_local", mode: "files", files: [b.dataset.mfile] });
+      toast("已开始单独下载：" + b.dataset.mfile);
+      setTimeout(refreshModels, 1200);
+    };
+  });
+
   $("btnConnectEngine").onclick = async () => {
     const btn = $("btnConnectEngine");
     btn.disabled = true;
@@ -492,7 +550,7 @@
         base_url: $("engineBaseUrl").value.trim(),
         api_key: $("engineApiKey").value.trim(),
       });
-      toast("已连接引擎模型「" + r.model_id + "」，全部角色已切换到该引擎！");
+      toast("已连接引擎模型「" + r.model_id + "」！" + (r.hint || "全部角色已切换到该引擎。"));
       await refreshModels();
       refreshLobbyModelStatus();
     } catch (e) {
@@ -509,8 +567,9 @@
     await refreshModels();
   };
   $("btnBackOllama").onclick = async () => {
-    await api("/api/models/offline-mode", "POST", { offline: false, provider: "ollama" });
-    toast("已恢复 Ollama 模型配置");
+    const isMobile = modelsData && modelsData.overview && modelsData.overview.runtime_mode === "android_local";
+    await api("/api/models/offline-mode", "POST", { offline: false, provider: isMobile ? "android_local" : "ollama" });
+    toast(isMobile ? "已切换回手机本地模型（未下载模型的角色自动保持离线人格）" : "已恢复 Ollama 模型配置");
     await refreshModels();
   };
 

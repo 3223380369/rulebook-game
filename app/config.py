@@ -45,5 +45,7 @@ def load_models_config() -> dict:
 
 def save_models_config(cfg: dict) -> None:
     USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with open(USER_MODELS_JSON, "w", encoding="utf-8") as f:
+    tmp = USER_MODELS_JSON.with_suffix(".json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, USER_MODELS_JSON)

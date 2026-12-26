@@ -2,17 +2,19 @@ package com.rulebook.game;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ComponentCallbacks2;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.content.ComponentCallbacks2;
 import android.speech.tts.TextToSpeech;
-import java.util.Locale;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
@@ -23,6 +25,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -36,10 +39,14 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 《守则》Android 客户端（PocketPal 式双模式）：
- * 1) 手机本机离线模式：内置 Python 游戏服务端 + 原生 llama.cpp 在手机上本地跑 GGUF 模型，无需电脑、可完全离线。
+ * 《诡夜守则》Android 客户端（结合 PocketPal 与 MobiInfer 源码经验的双模式）：
+ * 1) 手机本机离线模式：内置 Python 游戏服务端 + 原生 llama.cpp 在手机上本地跑 GGUF 模型，无需电脑。
  * 2) 连接电脑模式：连接 PC 上运行的 EXE / Python 服务端，用手机操控电脑上的更强本地模型。
  */
 public class MainActivity extends Activity {
@@ -49,7 +56,9 @@ public class MainActivity extends Activity {
     private EditText urlInput;
     private TextView statusText;
     private SharedPreferences prefs;
+    private Typeface uiTypeface;
     private volatile boolean localServerReady = false;
+    private final AtomicBoolean startingLocal = new AtomicBoolean(false);
     private long lastBack = 0;
     private TextToSpeech tts;
     private volatile boolean ttsReady = false;
@@ -59,6 +68,14 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("rulebook", MODE_PRIVATE);
+
+        // 预置字体与网页资源到内部存储，彻底绕开用户系统的「拼音注音字体」
+        try {
+            prepareLocalAssets();
+            File fontFile = new File(new File(getFilesDir(), "www/fonts"), "ui.ttf");
+            if (fontFile.exists()) uiTypeface = Typeface.createFromFile(fontFile);
+        } catch (Throwable ignored) {}
+        if (uiTypeface == null) uiTypeface = Typeface.DEFAULT;
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#0d0b0e"));
@@ -97,61 +114,41 @@ public class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.addView(configPanel);
 
-        TextView title = new TextView(this);
-        title.setText("守  则");
-        title.setTextColor(Color.parseColor("#c93b3b"));
-        title.setTextSize(34);
-        title.setGravity(Gravity.CENTER);
+        TextView title = makeText("诡夜守则", 34, "#c93b3b", Gravity.CENTER);
+        title.setLetterSpacing(0.22f);
+        title.setPadding(0, dp(12), 0, 0);
         configPanel.addView(title);
 
-        TextView sub = new TextView(this);
-        sub.setText("规则怪谈 · 多本地模型驱动\n借鉴 PocketPal 架构：模型可直接装进手机离线运行");
-        sub.setTextColor(Color.parseColor("#b9b3bd"));
-        sub.setTextSize(13);
-        sub.setGravity(Gravity.CENTER);
+        TextView sub = makeText("规则怪谈 · 多本地模型驱动\n手机离线运行 GGUF · 可接 MobiInfer / PocketPal 加速", 13, "#b9b3bd", Gravity.CENTER);
         sub.setPadding(0, dp(12), 0, dp(20));
         configPanel.addView(sub);
 
-        Button btnLocal = new Button(this);
-        btnLocal.setText("手机本机离线玩（内置 llama.cpp 模型引擎）");
-        btnLocal.setTextColor(Color.WHITE);
-        btnLocal.setTextSize(14);
-        btnLocal.setBackgroundColor(Color.parseColor("#8f2424"));
+        Button btnLocal = makeButton("手机本机离线玩（内置 llama.cpp 模型引擎）", "#8f2424");
         configPanel.addView(btnLocal, fullLp());
 
-        TextView hintLocal = new TextView(this);
-        hintLocal.setText("无需电脑、无需联网也能玩（首次离线人格开局；进入游戏后点右上角「本地模型部署」可一键下载 Qwen 小模型装进手机本地推理）。");
-        hintLocal.setTextColor(Color.parseColor("#8f8494"));
-        hintLocal.setTextSize(12);
+        TextView hintLocal = makeText("无需电脑、无需联网也能玩（默认离线人格开局；进入游戏后点右上角「本地模型部署」可一键下载 Qwen 小模型装进手机本地推理）。", 12, "#8f8494", Gravity.LEFT);
         hintLocal.setPadding(0, dp(6), 0, dp(18));
         configPanel.addView(hintLocal);
 
-        TextView sep = new TextView(this);
-        sep.setText("—— 或者连接电脑上的模型服务端 ——");
-        sep.setTextColor(Color.parseColor("#c5ab77"));
-        sep.setTextSize(13);
-        sep.setGravity(Gravity.CENTER);
+        TextView sep = makeText("—— 或者连接电脑上的模型服务端 ——", 13, "#c5ab77", Gravity.CENTER);
         sep.setPadding(0, dp(10), 0, dp(10));
         configPanel.addView(sep);
 
         urlInput = new EditText(this);
+        urlInput.setTypeface(uiTypeface);
         urlInput.setHint("http://192.168.1.100:8787");
         urlInput.setTextColor(Color.WHITE);
         urlInput.setHintTextColor(Color.GRAY);
         urlInput.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
         urlInput.setImeOptions(EditorInfo.IME_ACTION_GO);
-        urlInput.setText(prefs.getString("server_url", "http://"));
+        urlInput.setText(prefs.getString("server_url", ""));
         configPanel.addView(urlInput);
 
-        Button btnPc = new Button(this);
-        btnPc.setText("连接电脑游玩（手机控制电脑的大模型）");
-        btnPc.setTextColor(Color.WHITE);
-        btnPc.setBackgroundColor(Color.parseColor("#352d42"));
+        Button btnPc = makeButton("连接电脑游玩（手机控制电脑的大模型）", "#352d42");
         configPanel.addView(btnPc, fullLp());
 
-        statusText = new TextView(this);
-        statusText.setTextColor(Color.parseColor("#9ecfa9"));
-        statusText.setTextSize(12);
+        statusText = makeText("", 12, "#9ecfa9", Gravity.LEFT);
+        statusText.setTextIsSelectable(true);
         statusText.setPadding(0, dp(14), 0, 0);
         configPanel.addView(statusText);
 
@@ -167,6 +164,61 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
+    private TextView makeText(String text, float sp, String colorHex, int gravity) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTypeface(uiTypeface);
+        tv.setTextColor(Color.parseColor(colorHex));
+        tv.setTextSize(sp);
+        tv.setGravity(gravity);
+        return tv;
+    }
+
+    private Button makeButton(String text, String bgHex) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTransformationMethod(null);
+        b.setTypeface(uiTypeface, Typeface.NORMAL);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(14);
+        b.setBackgroundColor(Color.parseColor(bgHex));
+        return b;
+    }
+
+    /** 自定义图标与字体的 Toast，避免默认系统 Toast 出现机器人蓝图图标或系统拼音字体 */
+    private void showToast(String msg) {
+        try {
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.HORIZONTAL);
+            box.setGravity(Gravity.CENTER_VERTICAL);
+            int p = dp(14);
+            box.setPadding(p, p, p, p);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#2b252d"));
+            bg.setCornerRadius(dp(22));
+            box.setBackground(bg);
+
+            ImageView icon = new ImageView(this);
+            if (getApplicationInfo().icon != 0) {
+                icon.setImageDrawable(getResources().getDrawable(getApplicationInfo().icon, getTheme()));
+            }
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(34), dp(34));
+            ip.rightMargin = dp(12);
+            box.addView(icon, ip);
+
+            TextView tv = makeText(msg, 14, "#f1eaf1", Gravity.LEFT);
+            box.addView(tv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            Toast t = new Toast(this);
+            t.setView(box);
+            t.setDuration(msg.length() > 40 ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT);
+            t.show();
+        } catch (Throwable e) {
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+        }
+    }
+
     private LinearLayout.LayoutParams fullLp() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -177,28 +229,62 @@ public class MainActivity extends Activity {
     private void prepareLocalAssets() throws Exception {
         File filesDir = getFilesDir();
         File wwwDir = new File(filesDir, "www");
-        if (!wwwDir.exists()) wwwDir.mkdirs();
+        File fontDir = new File(wwwDir, "fonts");
+        if (!fontDir.exists()) fontDir.mkdirs();
         copyAsset("web/index.html", new File(wwwDir, "index.html"));
         copyAsset("web/style.css", new File(wwwDir, "style.css"));
         copyAsset("web/game.js", new File(wwwDir, "game.js"));
+        copyAsset("web/favicon.png", new File(wwwDir, "favicon.png"));
+        copyAsset("web/favicon.ico", new File(wwwDir, "favicon.ico"));
+        copyAsset("web/fonts/ui.ttf", new File(fontDir, "ui.ttf"));
         copyAsset("models_config.json", new File(filesDir, "default_models_config.json"));
 
         File modelDir = new File(filesDir, "models");
         if (!modelDir.exists()) modelDir.mkdirs();
-        File userCfg = new File(filesDir, "user_models_config.json");
-
+        getCacheDir().mkdirs();
     }
 
     private void copyAsset(String assetPath, File dest) throws Exception {
+        dest.getParentFile().mkdirs();
         try (InputStream in = getAssets().open(assetPath); OutputStream out = new FileOutputStream(dest)) {
-            byte[] buf = new byte[16384];
+            byte[] buf = new byte[32768];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
         }
     }
 
+    private void setStatus(final String msg, final String colorHex) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            statusText.setText(msg);
+            statusText.setTextColor(Color.parseColor(colorHex));
+        });
+    }
+
+    private boolean isLocalPortAlive() {
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress("127.0.0.1", LOCAL_PORT), 400);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 用 Chaquopy 官方 asMap().put 写入 Python os.environ（PyObject.put 是 setattr 而非键值赋值！） */
+    private static void setPyEnv(PyObject osEnviron, String key, String value) {
+        osEnviron.asMap().put(PyObject.fromJava(key), PyObject.fromJava(value));
+    }
+
     private void startLocalMode() {
-        statusText.setText("正在启动手机本机游戏引擎…");
+        if (localServerReady && isLocalPortAlive()) {
+            configPanel.setVisibility(View.GONE);
+            webView.loadUrl("http://127.0.0.1:" + LOCAL_PORT + "/");
+            return;
+        }
+        if (!startingLocal.compareAndSet(false, true)) {
+            showToast("本地引擎正在启动中，请稍候…");
+            return;
+        }
+        setStatus("正在启动手机本机游戏引擎…", "#9ecfa9");
         new Thread(() -> {
             try {
                 prepareLocalAssets();
@@ -206,34 +292,58 @@ public class MainActivity extends Activity {
                     Python.start(new AndroidPlatform(getApplicationContext()));
                 }
                 Python py = Python.getInstance();
-                PyObject osEnv = py.getModule("os").get("environ");
-                osEnv.put("RULEBOOK_STATIC_DIR", new File(getFilesDir(), "www").getAbsolutePath());
-                osEnv.put("RULEBOOK_USER_CFG_JSON", new File(getFilesDir(), "user_models_config.json").getAbsolutePath());
-                osEnv.put("RULEBOOK_MODELS_JSON", new File(getFilesDir(), "default_models_config.json").getAbsolutePath());
-                osEnv.put("RULEBOOK_MOBILE_MODELS_DIR", new File(getFilesDir(), "models").getAbsolutePath());
+                PyObject osMod = py.getModule("os");
+                PyObject osEnv = osMod.get("environ");
+
+                String filesDir = getFilesDir().getAbsolutePath();
+                String staticDir = new File(getFilesDir(), "www").getAbsolutePath();
+                String userCfg = new File(getFilesDir(), "user_models_config.json").getAbsolutePath();
+                String modelsJson = new File(getFilesDir(), "default_models_config.json").getAbsolutePath();
+                String modelsDir = new File(getFilesDir(), "models").getAbsolutePath();
+
+                // 双保险：既通过 asMap() 写入真实 os.environ，又作为参数显式传给 start_server
+                setPyEnv(osEnv, "HOME", filesDir);
+                setPyEnv(osEnv, "TMPDIR", getCacheDir().getAbsolutePath());
+                setPyEnv(osEnv, "RULEBOOK_STATIC_DIR", staticDir);
+                setPyEnv(osEnv, "RULEBOOK_USER_CFG_JSON", userCfg);
+                setPyEnv(osEnv, "RULEBOOK_MODELS_JSON", modelsJson);
+                setPyEnv(osEnv, "RULEBOOK_MOBILE_MODELS_DIR", modelsDir);
+
+                // 若进程内已有服务在跑，不重复 import 失败，直接复用
                 PyObject mod = py.getModule("app.android_server");
-                PyObject portObj = mod.callAttr("start_server", LOCAL_PORT);
-                int port = portObj.toInt();
+                int port;
+                if (localServerReady && isLocalPortAlive()) {
+                    port = LOCAL_PORT;
+                } else {
+                    port = mod.callAttr("start_server", LOCAL_PORT, staticDir, userCfg, modelsJson, modelsDir).toInt();
+                }
                 localServerReady = true;
                 new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                    configPanel.setVisibility(android.view.View.GONE);
+                    startingLocal.set(false);
+                    configPanel.setVisibility(View.GONE);
                     webView.loadUrl("http://127.0.0.1:" + port + "/");
-                }, 600);
+                }, 500);
             } catch (Throwable e) {
-                new Handler(Looper.getMainLooper()).post(() ->
-                        Toast.makeText(this, "本地引擎启动失败：" + e.getMessage(), Toast.LENGTH_LONG).show());
+                startingLocal.set(false);
+                String msg = "本地引擎启动失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());
+                setStatus(msg, "#ef7d7d");
+                new Handler(Looper.getMainLooper()).post(() -> showToast(msg));
             }
         }, "rulebook-bootstrap").start();
     }
 
     private void connectPc() {
         String u = urlInput.getText().toString().trim();
-        if (!u.startsWith("http")) u = "http://" + u;
+        if (u.isEmpty() || u.equals("http://") || u.equals("https://")) {
+            showToast("请先输入电脑服务端地址，例如 http://192.168.1.100:8787");
+            return;
+        }
+        if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
         if (u.endsWith("/")) u = u.substring(0, u.length() - 1);
         prefs.edit().putString("server_url", u).apply();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) imm.hideSoftInputFromWindow(urlInput.getWindowToken(), 0);
-        configPanel.setVisibility(android.view.View.GONE);
+        configPanel.setVisibility(View.GONE);
         webView.loadUrl(u + "/");
     }
 
@@ -244,19 +354,25 @@ public class MainActivity extends Activity {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (configPanel.getVisibility() != android.view.View.VISIBLE) {
-                configPanel.setVisibility(android.view.View.VISIBLE);
+            if (configPanel.getVisibility() != View.VISIBLE) {
+                configPanel.setVisibility(View.VISIBLE);
+                if (webView.canGoBack()) webView.stopLoading();
+                lastBack = System.currentTimeMillis();
+                showToast("已返回模式选择面板；再按一次退出诡夜守则");
                 return true;
             }
-            Toast.makeText(this, "再按一次退出游戏", Toast.LENGTH_SHORT).show();
-            if (System.currentTimeMillis() - lastBack < 2000) finish();
-            lastBack = System.currentTimeMillis();
+            if (System.currentTimeMillis() - lastBack < 2000) {
+                finish();
+            } else {
+                showToast("再按一次退出游戏");
+                lastBack = System.currentTimeMillis();
+            }
             return true;
         }
         return super.onKeyDown(keyCode, event);
     }
 
-    /** 供网页调用的系统离线 TTS 桥（0 额外模型体积，借鉴 PocketPal 语音播报思路） */
+    /** 供网页调用的系统离线 TTS 桥 */
     public class TtsBridge {
         @JavascriptInterface
         public void speak(final String text) {
@@ -280,7 +396,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 借鉴 MobiInfer 弹性缓存与 PocketPal Auto Offload：系统内存吃紧时后台自动卸载驻留 GGUF */
+    /** 借鉴 MobiInfer 弹性缓存与 PocketPal Auto Offload：系统内存吃紧时自动卸载驻留 GGUF */
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
@@ -301,5 +417,4 @@ public class MainActivity extends Activity {
         }).start();
         super.onDestroy();
     }
-
 }

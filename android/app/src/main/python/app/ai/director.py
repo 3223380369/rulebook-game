@@ -7,7 +7,7 @@ import re
 import time
 from typing import Any
 
-from .provider import chat_once, probe_provider, LLMError
+from .provider import chat_once, probe_provider, probe_slots, LLMError
 from .mock_brain import MockBrain, mock_vote
 from .prompts import HOST_PROMPT, SURVIVOR_PERSONAS, NORMAL_TASK, VOTE_TASK
 
@@ -32,13 +32,7 @@ class Director:
         return self.cfg["slots"].get(slot, {})
 
     async def probe_all(self) -> dict[str, dict]:
-        async def one(s, sc):
-            st = await probe_provider(sc, self.cfg)
-            if s in self.slot_status and self.slot_status[s].get("last_call"):
-                st["last_call"] = self.slot_status[s]["last_call"]
-            return s, st
-        res = await asyncio.gather(*(one(s, sc) for s, sc in self.cfg["slots"].items()))
-        return dict(res)
+        return await probe_slots(self.cfg)
 
     async def _gen(self, slot: str, messages: list[dict]) -> str:
         sc = self.get_slot(slot)
@@ -55,8 +49,9 @@ class Director:
                 return txt
             raise LLMError("模型返回了空内容")
         except Exception as e:  # noqa: BLE001
+            reason = (str(e).strip() or type(e).__name__)[:48]
             self.slot_status[slot] = {
-                "last_call": f"离线兜底（{type(e).__name__}）",
+                "last_call": f"离线兜底（{reason}）",
                 "healthy": False,
             }
             return ""
@@ -64,7 +59,7 @@ class Director:
     async def speak_batch(self, players: list[dict], context: dict, cfg_lookup_rules: list[dict]) -> dict[str, str]:
         async def one(p: dict) -> tuple[str, str]:
             slot = p["slot"]
-            sys_prompt = SURVIVOR_PERSONAS[slot]
+            sys_prompt = SURVIVOR_PERSONAS.get(slot, "幸存者")
             task = NORMAL_TASK.format(
                 belief_rules=belief_text(cfg_lookup_rules, p["beliefs"]),
                 recent_logs="\n".join(context.get("recent_logs", [])[-8:]),
@@ -80,6 +75,9 @@ class Director:
                 {"role": "user", "content": "轮到你开口了，按格式直接说话："},
             ]
             txt = await self._gen(slot, msgs)
+            if txt:
+                # 去掉小模型偶发加上的「林晚：」等名字前缀
+                txt = re.sub(rf"^\s*{re.escape(p['name'])}\s*[:：]\s*", "", txt).strip()
             if not txt:
                 txt = mock.speak(p, context)
             return p["id"], txt[:220]
@@ -99,7 +97,7 @@ class Director:
         cand_str = "\n".join(f"{i + 1}. {c['name']}" for i, c in enumerate(candidates) if c["id"] != p["id"])
         alive_cands = [c for c in candidates if c["id"] != p["id"]]
         task = VOTE_TASK.format(
-            persona=SURVIVOR_PERSONAS[p["slot"]].split("，")[0],
+            persona=SURVIVOR_PERSONAS.get(p["slot"], "幸存者").split("，")[0],
             belief_rules=belief_text(rules, p["beliefs"]),
             recent_logs="\n".join(context.get("recent_logs", [])[-8:]),
             candidates=cand_str,

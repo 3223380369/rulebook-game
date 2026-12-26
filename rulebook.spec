@@ -32,6 +32,8 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, a.binaries, a.datas, [],
     name='Rulebook',
-    debug=False, bootloader_ignore_signals=False, strip=False, upx=True,
+    icon=str(ROOT / 'packaging' / 'icon.ico'),
+    version=str(ROOT / 'packaging' / 'version_info.txt'),
+    debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
     console=True, disable_windowed_traceback=False,
 )

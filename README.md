@@ -1,4 +1,6 @@
-# 守则 · 规则怪谈多本地模型游戏（Rulebook）
+# 诡夜守则 · 规则怪谈多本地模型游戏（Rulebook）
+
+> **v1.3.0 正式版**：全新专属图标与中文名「诡夜守则」、内置无拼音注音中文字体、修复手机端本地引擎启动崩溃（`/tmp/models` 权限错误）、固定签名可直接覆盖安装、深度适配 PocketPal / MobiInfer 本机 API。
 
 > 规则由你写下，而「它」混迹其中。
 
@@ -47,9 +49,9 @@ python run_dev.py
   ```
   packaging/build_windows_exe.bat
   ```
-  完成后在 `dist/Rulebook.exe` 得到**单文件 EXE**，拷到任何没有 Python 的 Windows 电脑都能双击运行（会自动打开浏览器，并打印手机 APK 用的局域网地址）。
+  完成后在 `dist/Rulebook.exe` 得到**单文件 EXE**（CI 发布包内命名为 `诡夜守则.exe`），拷到任何没有 Python 的 Windows 电脑都能双击运行（会自动打开浏览器，并打印手机 APK 用的局域网地址）。
 - **获取方式 B（云端自动构建，无需本机装任何环境）**：
-  把整个项目上传到 GitHub 仓库 → 打开仓库 **Actions** → 选择 **「构建 EXE 与 APK 客户端」** → 点 **Run workflow**。几分钟后在运行结果的 **Artifacts** 下载 `Rulebook-Windows-EXE`（解压即 `Rulebook.exe`）；如果推送到 `main` 分支，还会自动发布 **Release** 提供 zip 下载。
+  把整个项目上传到 GitHub 仓库 → 打开仓库 **Actions** → 选择 **「构建 EXE 与 APK 客户端」** → 点 **Run workflow**。几分钟后在运行结果的 **Artifacts** 下载 `Rulebook-Windows-EXE`（解压即 `诡夜守则.exe`）；如果推送到 `main` 分支，还会自动发布 **Release** 提供 zip 下载。
 
 > 当前沙箱是 Linux（且为无 GPU 环境），Windows PE 格式的 `.exe` 必须在 Windows 或 Windows CI 下编译；本项目已用同一份 `rulebook.spec` 在 Linux 完成二进制打包与独立运行验收。
 
@@ -67,12 +69,12 @@ python run_dev.py
 ### 手机本机离线模式怎么工作（架构）
 - APK 内通过 **Chaquopy** 在后台启动内置 Python 游戏服务端（`app/android_server.py`，仅用标准库，复用 PC 版同一套 `Game` 引擎与网页前端），WebView 加载 `http://127.0.0.1:18787`。
 - 模型推理由原生 JNI 桥（`android/app/src/main/cpp/llama_bridge.cpp`，基于 llama.cpp `b4659` 源码用 NDK 交叉编译）执行。
-- **LRU 内存保护（借鉴 PocketPal Auto Offload）**：最多同时驻留 2 个模型，超出的自动卸载最久未用模型，防止手机爆内存。
+- **LRU 内存保护 + `/proc/meminfo` 可用内存预检**：运行内存 <7.2GB 的设备最多同时驻留 1 个模型，≥7.2GB 最多驻留 2 个，超出的自动卸载最久未用模型；加载前检查 `MemAvailable` 与磁盘剩余空间，内存不足时先卸载其它模型，仍不足则明确报错并由离线人格兜底，绝不把进程拖崩。
 - **模型下载（借鉴 PocketPal HF 镜像集成）**：进入「手机本机离线玩」后，点右上角「本地模型部署 / 状态」→「一键部署·省内存双模型」即会自动从 HF 镜像（失败自动切官方源、支持断点续传与多线路重试）下载 **Qwen2.5 0.5B（约0.4GB）+ 1.5B（约1.1GB）** 两个 GGUF 到手机私有目录，并把不同角色交错绑定到这两个本机模型上，模型面板会实时显示推理速度（tok/s）。
 - 手机本机模式启动即可离线游玩（未下载模型前自动使用内置离线人格），下完模型后所有角色切换为手机真模型。
 
 ### 编译好的安装包
-- 交付根目录 `Rulebook-Android.apk`（Debug 测试签名，直接安装即可，提示“未知来源”请允许）。
+- 交付文件 `Rulebook-Android-APK.apk`（固定自签名证书 `rulebook.keystore`，**同名版本可直接覆盖安装**；若从 v1.2 等随机 debug 签名旧包升级，需先卸载旧版——注意卸载会清除私有目录内已下载的 GGUF 模型，建议卸载前记录配置或重装后重新一键下载）。
 - 自行重新构建：`bash scripts/build_android.sh`（需 JDK17+、Android SDK/NDK 26.3、CMake 3.22，并将 `llama.cpp` b4659 源码放在 `android/third_party/llama.cpp`），或直接用 GitHub Actions 自动出包。
 
 ### 连接电脑模式怎么玩
@@ -192,9 +194,10 @@ python tests/smoke_test.py
 - **用法**：
   1. 在安卓手机上安装 MobiInfer（骁龙 8 Elite 等旗舰机可用 Hexagon NPU 跑 Qwen3 4B 甚至 35B-A3B MoE）或 PocketPal 官方包。
   2. 在它们的 App 里**加载模型**，并开启**本地 API 服务**（MobiInfer 默认端口 8080，PocketPal 也在 8080）。若 PocketPal 设了 API Key 请记下；另外若长期挂着玩建议关闭 PocketPal 的 Auto Offload/Load 防止自动卸载。
-  3. 回到《守则》→「手机本机离线玩」→ 右上角「本地模型部署」→ 在「方案 C」点 **「连接并接管全部角色」**。
+  3. 回到《诡夜守则》→「手机本机离线玩」→ 右上角「本地模型部署」→ 在「方案 C」点 **「连接并接管全部角色」**。
   4. 游戏会自动调用 `/v1/models` 获取模型 ID，并把全部 6 个角色槽位切到该引擎。
 - 游戏请求会自动携带 `chat_template_kwargs: {"enable_thinking": false}` 关闭思考链（若引擎不支持返回 400 会自动去掉该字段重试），避免模型把 max_tokens 全耗在 `<think>` 里导致空回复。
+- **源码级适配细节（v1.3）**：多角色并发请求在客户端串行排队并自动对 `503 server_busy` / `429` 退避重试（因 PocketPal 原版 `LocalApiServerStore` 限制最多 2 个在途请求，超出直接返回 503 不排队）；探测请求携带 API Key；自动识别 PocketPal `/v1/models` 返回空列表（未加载模型或触发 Auto Offload）并给出中文指引；只填 `IP:端口` 也能自动补全 `/v1`。
 - 电脑浏览器也可以把地址填成手机局域网 IP（如 `http://192.168.1.20:8080/v1`，需在 MobiInfer/PocketPal 里开启允许局域网访问），让电脑游戏借用手机的 NPU。
 
 ### 3. ModelScope 国内高速下载源 + 安卓内存压力自动卸载
@@ -203,3 +206,13 @@ python tests/smoke_test.py
 
 ### 4. 夜间广播与角色语音朗读（安卓系统离线 TTS）
 - 手机模式下顶部新增 **「语音朗读：关 / 开」** 按钮。开启后，夜间广播播报和幸存者新发言会通过安卓系统自带 TTS 用中文朗读出来（音调略压低营造怪谈氛围），零额外模型下载、离线可用。回到电脑版网页不会显示此按钮。
+
+
+---
+
+## 八、v1.3 关键修复与使用须知
+
+1. **手机本地引擎崩溃修复**：旧版 Java 用 `osEnv.put(key, val)` 传环境变量，但 Chaquopy `PyObject.put(String, Object)` 源码实际是 Python `setattr()`（只给对象挂属性，不会写入 `os.environ`），导致引擎回退到硬编码 `/tmp/models`（Android 无此可写目录）报 `PermissionError: [Errno 13]`。现已改为 `os.get("environ").asMap().put(...)` 写入真实环境变量，并同时通过 `start_server(...)` 显式参数传递应用私有目录路径双保险。
+2. **专属图标与干净字体**：桌面图标与名称已改为「诡夜守则」；应用内打包了 2.13MB 开源 `Noto Sans SC`（OFL 协议）子集字体，界面与原生弹窗均使用该字体，不再受手机系统「拼音注音字体」主题影响，按钮英文也不再被强制全大写。
+3. **内置引擎 C++ 升级**：使用 GGUF 自带 Jinja 聊天模板（失败回退 ChatML）、上下文超长时保留 system 规则头与最新对话尾部（旧版从头截断会把规则删掉）、随机种子每次随机并加 `repeat_penalty`（避免台词复读）、Q8_0 KV 缓存 + Flash Attention（不支持时自动回退 F16）、512 token 分块预填与 90 秒超时取消保护。
+4. **PocketPal 原版注意**：阅读其源码确认，原版开启「本地 API 服务」需要 Plus 付费解锁（`isPlusUnlocked()`），免费用户建议直接使用《诡夜守则》内置 llama.cpp 引擎或开源的 MobiInfer。

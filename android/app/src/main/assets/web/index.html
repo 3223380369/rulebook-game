@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <title>守则 · 规则怪谈</title>
-  <link rel="stylesheet" href="/static/style.css?v=2" />
+  <title>诡夜守则 · 规则怪谈</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png" />
+  <link rel="stylesheet" href="/static/style.css?v=3" />
 </head>
 <body>
   <div class="scanlines"></div>
@@ -12,8 +13,8 @@
   <!-- 顶部栏 -->
   <header class="topbar">
     <div class="brand">
-      <span class="brand-title">守 则</span>
-      <span class="brand-sub">RULEBOOK · 多模型怪谈协议</span>
+      <span class="brand-title">诡夜守则</span>
+      <span class="brand-sub">RULEBOOK · 规则怪谈协议</span>
     </div>
     <div class="top-actions">
       <button id="btnTts" class="btn ghost hidden">语音朗读：关</button>
@@ -30,7 +31,7 @@
     </div>
     <div id="engineOverview" class="overview-box">正在检测本地运行环境…</div>
     <div class="deploy-row">
-      <div class="deploy-card">
+      <div class="deploy-card" id="pcCardOllama">
         <h3>方案 A · Ollama 多模型（推荐电脑使用）</h3>
         <p>自动拉取 Qwen2.5 / Llama3.2 / Gemma2 等不同模型，不同角色调用不同模型。</p>
         <div class="btn-group">
@@ -38,12 +39,27 @@
           <button class="btn danger sm" data-setup="ollama|full">部署·全部 5 个模型</button>
         </div>
       </div>
-      <div class="deploy-card">
+      <div class="deploy-card" id="pcCardLlama">
         <h3>方案 B · llama.cpp 内置引擎（无需装 Ollama）</h3>
         <p>自动下载 llama-server 与 GGUF 权重，在本地拉起多个独立模型服务端口。</p>
         <div class="btn-group">
           <button class="btn danger sm" data-setup="llamacpp|quick">内置引擎·快速双模型</button>
           <button class="btn ghost sm" data-setup="llamacpp|full">内置引擎·完整多模型</button>
+        </div>
+      </div>
+      <div class="deploy-card" id="mobileCardModels" style="display:none;grid-column:1/-1;">
+        <h3>手机本机 GGUF 模型下载（装进手机私有目录，下载后自动启用本地真模型）</h3>
+        <p id="phoneStorageHint">模型直接保存在本应用内部存储，无需电脑。首次建议先下 0.5B 或 0.5B+1.5B 双模型；手机内存 ≥8GB 再考虑 3B。</p>
+        <div class="btn-group">
+          <button class="btn danger sm" data-msetup="tiny">超轻量单模型（0.5B · 约470MB）</button>
+          <button class="btn danger sm" data-msetup="quick">推荐双模型（0.5B+1.5B · 约1.5GB）</button>
+          <button class="btn danger sm" data-msetup="full">全部三档（含3B · 约3.5GB）</button>
+        </div>
+        <div class="btn-group" style="margin-top:8px;">
+          <span style="font-size:12px;color:var(--muted);">单独补下某个模型：</span>
+          <button class="btn ghost sm" data-mfile="qwen2.5-0.5b-instruct-q4_k_m.gguf">单下 0.5B</button>
+          <button class="btn ghost sm" data-mfile="qwen2.5-1.5b-instruct-q4_k_m.gguf">单下 1.5B</button>
+          <button class="btn ghost sm" data-mfile="qwen2.5-3b-instruct-q4_k_m.gguf">单下 3B</button>
         </div>
       </div>
       <div class="deploy-card">
@@ -74,7 +90,7 @@
     </div>
     <div class="table-wrap">
       <table class="model-table">
-        <thead><tr><th>游戏角色</th><th>接入方式</th><th>模型名 / GGUF</th><th>接口地址 (base_url)</th><th>实时探测</th></tr></thead>
+        <thead><tr><th>游戏角色</th><th>接入方式</th><th>模型名 / GGUF</th><th>接口地址 (base_url)</th><th>API Key</th><th>实时探测</th></tr></thead>
         <tbody id="modelTableBody"></tbody>
       </table>
     </div>

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import threading
 import time
 import uuid
 from typing import Any
@@ -18,6 +19,7 @@ ROOM_RULE_TAGS = list(SURVIVOR_PERSONAS.keys())
 class Game:
     def __init__(self, req: dict, cfg: dict, director: Director):
         self.id = uuid.uuid4().hex[:10]
+        self.lock = threading.RLock()
         self.cfg = cfg
         self.director = director
         seed = int(req.get("seed") or random.randint(1, 999999))
@@ -132,7 +134,7 @@ class Game:
                 "id": p["id"], "name": p["name"], "slot": p["slot"], "alive": p["alive"],
                 "status": p["status"], "revealed_role": p["revealed_role"],
                 "model": slot_cfg.get("model", "-"), "provider": slot_cfg.get("provider", "ollama"),
-                "health": ("离线人格兜底" if st.get("healthy") is False else "真实模型就绪/待命"),
+                "health": ("离线人格" if slot_cfg.get("provider") == "mock" else ("离线人格兜底" if st.get("healthy") is False else "真实模型就绪/待命")),
                 "persona_short": p["persona"].split("。")[0],
             })
         pe = None
@@ -265,7 +267,7 @@ class Game:
         self.room_explores[k] = self.room_explores.get(k, 0) + 1
         events = build_events_for_room(self.current_room, self.room_name(self.current_room), self.rules, self.rng)
         fresh = [e for e in events if e["rule_id"] not in self.used_rule_events]
-        ev = (fresh or events)[0]
+        ev = self.rng.choice(fresh or events)
         self.pending_event = ev
         self._log("story", f"【遭遇 · {ev['title']}】\n{ev['desc']}")
 

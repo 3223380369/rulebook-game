@@ -1,3 +1,10 @@
+@font-face {
+  font-family: "RulebookCJK";
+  src: url("/static/fonts/ui.ttf") format("truetype");
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
 :root {
   --bg: #0d0b0e;
   --panel: rgba(24, 20, 27, 0.92);
@@ -13,7 +20,7 @@
 * { box-sizing: border-box; }
 html, body {
   margin: 0; padding: 0; background: var(--bg); color: var(--text);
-  font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
+  font-family: "RulebookCJK", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
   font-size: 14px; line-height: 1.65;
 }
 body {
@@ -33,7 +40,7 @@ h1, h2, h3, h4 { font-weight: 700; letter-spacing: 1px; }
   padding: 10px 22px; border-bottom: 1px solid var(--border);
   background: rgba(15, 12, 18, 0.94); position: sticky; top: 0; z-index: 50; backdrop-filter: blur(8px);
 }
-.brand-title { color: var(--red); font-size: 24px; font-weight: bold; letter-spacing: 8px; margin-right: 12px; }
+.brand-title { color: var(--red); font-size: 24px; font-weight: bold; letter-spacing: 4px; margin-right: 12px; }
 .brand-sub { color: var(--muted); font-size: 12px; letter-spacing: 2px; }
 .top-actions { display: flex; gap: 8px; }
 
@@ -234,3 +241,6 @@ select, input[type="text"], input:not([type]) {
 .drawer-head h2 { flex: 1; min-width: 0; }
 .drawer-head button { flex-shrink: 0; white-space: nowrap; }
 .bind-bar input { max-width: 100%; box-sizing: border-box; }
+
+input[type="password"] { min-width: 100px; }
+.model-table input, .model-table select { max-width: 260px; }

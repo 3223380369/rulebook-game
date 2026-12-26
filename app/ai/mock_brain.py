@@ -91,8 +91,8 @@ class MockBrain:
 
 
 def mock_vote(p: dict, candidates: list[dict], context: dict) -> tuple[str, str]:
-    """返回 (target_id, reason)。"""
-    rng = random.Random(f"vote-{context.get('seed', 0)}-{context.get('turn', 1)}")
+    """返回 (target_id, reason)。每个角色独立随机种子，避免同回合投票完全一致。"""
+    rng = random.Random(f"vote-{context.get('seed', 0)}-{context.get('turn', 1)}-{p.get('id', '')}-{p.get('slot', '')}")
     alive = [c for c in candidates if c["id"] != p["id"]]
     if not alive:
         return "skip", "没人可投"
