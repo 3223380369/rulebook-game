@@ -5,7 +5,7 @@
         <item name="android:statusBarColor">#0d0b0e</item>
         <item name="android:navigationBarColor">#0d0b0e</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="buttonStyle">@style/RulebookButton</item>
+        <item name="android:buttonStyle">@style/RulebookButton</item>
     </style>
     <style name="RulebookButton" parent="android:style/Widget.Material.Button">
         <item name="android:textAllCaps">false</item>
