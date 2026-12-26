@@ -1,0 +1,271 @@
+package com.rulebook.game
+
+import android.content.Intent
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.lifecycleScope
+import com.rulebook.game.data.AppRepository
+import com.rulebook.game.engine.GameException
+import com.rulebook.game.engine.PublicState
+import com.rulebook.game.ui.GameScreen
+import com.rulebook.game.ui.LaunchScreen
+import com.rulebook.game.ui.LobbyScreen
+import com.rulebook.game.ui.ModelPanelScreen
+import com.rulebook.game.ui.RulebookTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+/** 《诡夜守则》v2.0 原生入口：单 Activity + Jetpack Compose 全原生 UI */
+class MainActivity : ComponentActivity() {
+
+    private var screen by mutableStateOf("launch")   // launch | lobby | game | modelPanel
+    private var gameState by mutableStateOf<PublicState?>(null)
+    private var busy by mutableStateOf(false)
+    private var actionError by mutableStateOf<String?>(null)
+    private var ttsEnabled by mutableStateOf(false)
+
+    private var pendingGameId: String? = null
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var ttsReady = false
+    private var spokenLogCount = 0
+
+    private val importGgufLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    try {
+                        var name = "imported_${System.currentTimeMillis()}.gguf"
+                        contentResolver.query(uri, null, null, null, null)?.use { c ->
+                            if (c.moveToFirst()) {
+                                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                if (idx >= 0) c.getString(idx)?.trim()?.takeIf { it.isNotEmpty() }?.let { name = it }
+                            }
+                        }
+                        if (!name.lowercase().endsWith(".gguf")) name += ".gguf"
+                        val repo = AppRepository.get(this@MainActivity)
+                        val tmp = File(repo.filesDir, "import_tmp")
+                        contentResolver.openInputStream(uri)?.use { ins ->
+                            tmp.outputStream().use { ins.copyTo(it) }
+                        } ?: throw IllegalStateException("无法读取所选文件")
+                        val head = tmp.inputStream().use { it.read(ByteArray(4)) }
+                        if (!(head[0] == 'G'.code.toByte() && head[1] == 'G'.code.toByte() &&
+                                head[2] == 'U'.code.toByte() && head[3] == 'F'.code.toByte())) {
+                            tmp.delete()
+                            throw IllegalArgumentException("所选文件不是有效的 GGUF 模型文件（缺少 GGUF 文件头）")
+                        }
+                        val ok = repo.importGguf(tmp, name)
+                        tmp.delete()
+                        runOnUiThread {
+                            android.widget.Toast.makeText(this@MainActivity,
+                                if (ok) "已导入模型：$name，到「本地模型部署」面板为角色绑定" else "导入失败",
+                                android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            android.widget.Toast.makeText(this@MainActivity,
+                                "导入失败：${e.message}", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        CrashGuard.install(this)
+        AppRepository.get(this)
+        initTts()
+        try {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } catch (_: Throwable) {}
+        setContent {
+            RulebookTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = com.rulebook.game.ui.AppColors.bg) {
+                    when (screen) {
+                        "lobby" -> LobbyScreen(
+                            onStart = { sc, rules, replace, corruption, nights, difficulty ->
+                                startGame(sc, rules, replace, corruption, nights, difficulty)
+                            },
+                            onOpenModelPanel = { screen = "modelPanel" },
+                            onBack = { screen = "launch" },
+                        )
+                        "game" -> {
+                            val st = gameState
+                            if (st != null) {
+                                GameScreen(
+                                    state = st, busy = busy, error = actionError,
+                                    onAction = { type, extra -> doAction(type, extra) },
+                                    onBackLobby = { screen = "lobby" },
+                                    onOpenModelPanel = { screen = "modelPanel" },
+                                    onTtsToggle = {
+                                        ttsEnabled = !ttsEnabled
+                                        if (!ttsEnabled) try { tts?.stop() } catch (_: Throwable) {}
+                                    },
+                                    ttsEnabled = ttsEnabled,
+                                )
+                            }
+                        }
+                        "modelPanel" -> ModelPanelScreen(onClose = { screen = if (gameState != null) "game" else "launch" })
+                        else -> LaunchScreen(
+                            onLocalStart = { startLocal() },
+                            onConnectPc = { url -> connectPc(url) },
+                            onImportGguf = { importGgufLauncher.launch(arrayOf("*/*")) },
+                            onOpenModelPanel = { screen = "modelPanel" },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- 模式：本机离线 ----------
+    private fun startLocal() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val ok = com.rulebook.game.native.LocalModelRuntime.initBackend()
+            runOnUiThread {
+                if (ok) {
+                    android.widget.Toast.makeText(this@MainActivity,
+                        "本机 llama.cpp 原生引擎已就绪，开始离线怪谈", android.widget.Toast.LENGTH_SHORT).show()
+                    screen = "lobby"
+                } else {
+                    android.widget.Toast.makeText(this@MainActivity,
+                        "原生引擎初始化失败，将以纯离线人格继续（功能完整可玩）", android.widget.Toast.LENGTH_LONG).show()
+                    screen = "lobby"
+                }
+            }
+        }
+    }
+
+    private fun connectPc(url: String) {
+        val u = if (!url.startsWith("http://") && !url.startsWith("https://")) "http://$url" else url
+        val repo = AppRepository.get(this)
+        repo.config.slots.keys.forEach { k ->
+            repo.config.slots[k] = repo.config.slots[k]!!.copy(
+                provider = "openai", baseUrl = u.trimEnd('/') + "/v1", model = "pc-model")
+        }
+        repo.saveConfig()
+        screen = "lobby"
+    }
+
+    // ---------- 游戏 ----------
+    private fun startGame(scenarioId: String, rules: List<String>, replaceMode: Boolean,
+                          corruption: String, nights: Int, difficulty: String) {
+        if (replaceMode && rules.size < 3) {
+            android.widget.Toast.makeText(this, "完全自定义规则时，请至少写 3 条规则（或选「保留场景基础守则」）",
+                android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        busy = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val repo = AppRepository.get(this@MainActivity)
+                val req = mapOf<String, Any?>(
+                    "scenario_id" to scenarioId,
+                    "custom_rules" to rules,
+                    "custom_rules_mode" to if (replaceMode) "replace" else "append",
+                    "corruption_mode" to corruption,
+                    "nights_to_survive" to nights,
+                    "difficulty" to difficulty,
+                )
+                val g = repo.newGame(req)
+                pendingGameId = g.id
+                gameState = g.toPublic()
+                spokenLogCount = gameState?.logs?.size ?: 0
+                runOnUiThread {
+                    busy = false
+                    screen = "game"
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    busy = false
+                    actionError = e.message
+                }
+            }
+        }
+    }
+
+    private fun doAction(type: String, extra: Map<String, String>) {
+        val gid = pendingGameId ?: return
+        if (busy) return
+        busy = true
+        actionError = null
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val repo = AppRepository.get(this@MainActivity)
+                val act = com.rulebook.game.engine.Action(
+                    type = type,
+                    room = extra["room"],
+                    option = extra["option"],
+                    item = extra["item"],
+                    text = extra["text"],
+                    target = extra["target"],
+                )
+                val st = repo.handleAction(gid, act)
+                runOnUiThread {
+                    gameState = st
+                    busy = false
+                    if (ttsEnabled) speakNewLogs(st)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    busy = false
+                    actionError = if (e is GameException) e.message else "操作失败：${e.message}"
+                }
+            }
+        }
+    }
+
+    private fun speakNewLogs(st: PublicState) {
+        val fresh = st.logs.drop(maxOf(0, spokenLogCount - (st.logs.size - st.logs.size)))
+        val newOnes = st.logs.takeLast(maxOf(0, st.logs.size - spokenLogCount))
+        newOnes.filter { it.kind == "chat" || it.kind == "narration" }.takeLast(3).forEach { l ->
+            try {
+                tts?.speak((l.speaker?.plus("：") ?: "") + l.text, android.speech.tts.TextToSpeech.QUEUE_ADD,
+                    null, l.id.toString())
+            } catch (_: Throwable) {}
+        }
+        spokenLogCount = st.logs.size
+    }
+
+    private fun initTts() {
+        try {
+            tts = android.speech.tts.TextToSpeech(applicationContext) { status ->
+                if (status == android.speech.tts.TextToSpeech.SUCCESS && tts != null) {
+                    val r = tts!!.setLanguage(java.util.Locale.CHINA)
+                    ttsReady = r != android.speech.tts.TextToSpeech.LANG_MISSING_DATA &&
+                        r != android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED
+                    tts!!.setPitch(0.88f)
+                    tts!!.setSpeechRate(0.95f)
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when (screen) {
+            "game" -> { screen = "lobby" }
+            "modelPanel" -> { screen = if (gameState != null) "game" else "launch" }
+            "lobby" -> { screen = "launch" }
+            else -> finish()
+        }
+    }
+
+    override fun onDestroy() {
+        try { tts?.stop(); tts?.shutdown() } catch (_: Throwable) {}
+        com.rulebook.game.native.LocalModelRuntime.onTrimMemory(15)
+        super.onDestroy()
+    }
+}
+
+private typealias File = java.io.File

@@ -1,0 +1,162 @@
+package com.rulebook.game.data
+
+import android.content.Context
+import com.rulebook.game.ai.Director
+import com.rulebook.game.ai.ProbeResult
+import com.rulebook.game.ai.SlotConfig
+import com.rulebook.game.engine.GameEngine
+import com.rulebook.game.engine.PublicState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** 全局仓库单例：配置、游戏注册表、模型面板状态（进程内替代 android_server.py 的 REST API 层） */
+class AppRepository private constructor(context: Context) {
+    val appContext: Context = context.applicationContext
+    val filesDir: File = context.filesDir
+    val modelsDir: File = File(filesDir, "models").apply { mkdirs() }
+    val userCfgFile: File = File(filesDir, "user_models_config.json")
+    val factoryCfgFile: File = File(filesDir, "default_models_config.json")
+    val wwwDir: File = File(filesDir, "www")
+
+    val config = AppConfig()
+    val director: Director by lazy { Director(config) }
+
+    // ---------- 游戏注册表 ----------
+    private val games = LinkedHashMap<String, GameEngine>()
+    private val gameMutex = Mutex()
+    var currentGameId: String? = null
+        private set
+
+    // ---------- 下载任务 ----------
+    private val tasks = LinkedHashMap<String, DownloadTask>()
+    private val _tasksTick = MutableStateFlow(0L)   // UI 轮询触发器
+    val tasksTick: StateFlow<Long> = _tasksTick
+
+    @Volatile var lastModelPanelError: String? = null
+
+    fun init() {
+        modelsDir.mkdirs()
+        copyFactoryConfigIfNeeded()
+        config.load(userCfgFile, factoryCfgFile, modelsDir, PhoneCatalog.DEFAULT_GGUF_MAP)
+        modelsJsonActive(true)
+    }
+
+    private fun copyFactoryConfigIfNeeded() {
+        if (factoryCfgFile.exists()) return
+        try {
+            appContext.assets.open("models_config.json").use { ins ->
+                factoryCfgFile.outputStream().use { ins.copyTo(it) }
+            }
+        } catch (_: Exception) { /* 无出厂配置则用内置默认 */ }
+    }
+
+    fun modelsJsonActive(active: Boolean) { config.modelsJsonActive = active }
+
+    fun saveConfig() = config.save(userCfgFile)
+
+    // ---------- 游戏 ----------
+    fun newGame(req: Map<String, Any?>, seed: Long? = null): GameEngine {
+        val g = GameEngine(req, director, seed)
+        synchronized(games) {
+            games[g.id] = g
+            if (games.size > 20) {
+                val oldest = games.keys.first()
+                games.remove(oldest)
+            }
+        }
+        currentGameId = g.id
+        return g
+    }
+
+    fun game(id: String?): GameEngine? = games[id ?: currentGameId]
+
+    suspend fun handleAction(gameId: String?, act: com.rulebook.game.engine.Action): PublicState {
+        val g = game(gameId) ?: throw com.rulebook.game.engine.GameException("游戏不存在")
+        return gameMutex.withLock { g.handle(act) }
+    }
+
+    // ---------- 模型面板 ----------
+    data class DownloadedModel(val name: String, val mb: Long)
+
+    fun downloadedModels(): List<DownloadedModel> =
+        modelsDir.listFiles()?.filter { it.isFile && it.name.endsWith(".gguf") && it.length() > 1024 * 1024 }
+            ?.map { DownloadedModel(it.name, it.length() / 1048576) }?.sortedBy { it.name } ?: emptyList()
+
+    fun freeGb(): Double = try {
+        StatFsCompat(modelsDir)
+    } catch (_: Exception) { -1.0 }
+
+    private fun StatFsCompat(dir: File): Double = try {
+        android.os.StatFs(dir.absolutePath).availableBytes / (1024.0 * 1024 * 1024)
+    } catch (_: Exception) { -1.0 }
+
+    fun allGgufNames(): List<String> =
+        (downloadedModels().map { it.name } + PhoneCatalog.ITEMS.map { it.ggufFile }).distinct()
+
+    suspend fun probeAll(): Map<String, ProbeResult> = coroutineScope {
+        config.slots.map { (slot, sc) ->
+            async(Dispatchers.IO) { slot to com.rulebook.game.ai.Providers.probe(sc) }
+        }.awaitAll().toMap()
+    }
+
+    fun addTask(t: DownloadTask) {
+        synchronized(tasks) {
+            tasks[t.id] = t
+            while (tasks.size > 10) tasks.remove(tasks.keys.first())
+        }
+        _tasksTick.value = System.currentTimeMillis()
+    }
+
+    fun activeTasks(): List<DownloadTask> = synchronized(tasks) {
+        tasks.values.sortedByDescending { it.startedAt }
+    }
+
+    fun setupDownload(mode: String, provider: String, selectedFiles: List<String>?) {
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            try {
+                ModelDownloader.download(appContext, this@AppRepository, mode, provider, selectedFiles)
+            } catch (e: Exception) {
+                lastModelPanelError = e.message
+            }
+            _tasksTick.value = System.currentTimeMillis()
+        }
+    }
+
+    fun importGguf(dest: File, name: String): Boolean {
+        return try {
+            val target = File(modelsDir, name)
+            dest.copyTo(target, overwrite = true)
+            _tasksTick.value = System.currentTimeMillis()
+            true
+        } catch (_: Exception) { false }
+    }
+
+    fun engineOverview(): String {
+        val downloaded = downloadedModels().joinToString("、") { "${it.name}（${it.mb}MB）" }
+            .ifEmpty { "尚未下载模型（可点「本地模型部署」一键下载 Qwen 小模型）" }
+        val free = freeGb().let { if (it >= 0) " · 剩余存储 ${"%.1f".format(it)}GB" else "" }
+        val speed = com.rulebook.game.native.LocalModelRuntime.getLastSpeedText()
+        return "当前运行时：手机本机 llama.cpp 原生引擎（Q8_0 内核 + JVM 会话管理）。已下载模型：$downloaded$free" +
+            (if (speed.isNotEmpty()) "\n最近推理速度：$speed" else "")
+    }
+
+    companion object {
+        @Volatile private var instance: AppRepository? = null
+        fun get(context: Context): AppRepository =
+            instance ?: synchronized(this) {
+                instance ?: AppRepository(context.applicationContext).also {
+                    it.init()
+                    instance = it
+                }
+            }
+    }
+}

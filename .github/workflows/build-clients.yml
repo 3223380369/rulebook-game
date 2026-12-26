@@ -53,9 +53,7 @@ jobs:
         run: |
           mkdir -p android/third_party
           git clone --depth 1 --branch ${{ env.LLAMA_CPP_TAG }} https://github.com/ggml-org/llama.cpp android/third_party/llama.cpp
-      - name: Sync Python engine & web assets into Android
-        run: python3 scripts/sync_android.py
-      - name: Build Debug APK (On-device llama.cpp + Embedded Engine)
+      - name: Build Debug APK (Kotlin+Compose native UI, on-device llama.cpp)
         run: |
           cd android
           gradle :app:assembleDebug --no-daemon

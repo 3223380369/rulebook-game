@@ -1,0 +1,565 @@
+package com.rulebook.game.engine
+
+import com.rulebook.game.ai.Director
+import com.rulebook.game.ai.SlotConfig
+import com.rulebook.game.ai.SpeakContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.Random
+import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** 《守则》核心游戏状态机：规则怪谈解谜探索 + AI 幸存者群像 + 夜间规则审判（投票放逐）
+ *  （完整迁移自 app/engine/game.py，asyncio → Kotlin 协程） */
+class GameEngine(
+    req: Map<String, Any?>,
+    private val director: Director,
+    seedIn: Long? = null,
+) {
+    val id: String = UUID.randomUUID().toString().replace("-", "").take(10)
+    private val cfg get() = director.slots()
+    private val seed: Long = seedIn ?: ((req["seed"] as? Number)?.toLong() ?: (1..999999).random().toLong())
+    private val rng = Random(seed)
+
+    private val scenario: Scenario
+    val title: String
+    private val modeLabel = mapOf("explore" to "解谜探索", "judge" to "规则审判", "group" to "幸存者群像")
+
+    private val rules: MutableList<Rule>
+    private val maxTurns: Int
+    private val difficulty: String
+    var turn = 1
+        private set
+    var phase = "explore"
+        private set
+    var busy = false
+        private set
+    var busyLabel = ""
+        private set
+    var san = 90
+        private set
+    private val maxSan = 100
+    var clues = 0
+        private set
+    private val inventory = mutableListOf<String>()
+    private val rooms = mutableListOf<Room>()
+    var currentRoom: String = ""
+        private set
+    private val searched = mutableMapOf<String, Int>()        // room_id -> turn
+    private val roomExplores = mutableMapOf<String, Int>()     // "turn:room_id" -> count
+    private val usedRuleEvents = mutableListOf<String>()
+    private var pendingEvent: PendingEvent? = null
+    val logs = mutableListOf<LogEntry>()
+    private val votes = mutableMapOf<String, String>()        // 含 "player_done"/"player" 特殊键
+    private val voteReasons = mutableMapOf<String, String>()
+    var result: GameResult? = null
+        private set
+    private var beat = 0
+    private val aiPlayers = mutableListOf<AiPlayer>()
+
+    init {
+        val scId = (req["scenario_id"] as? String) ?: "hospital"
+        val base = Scenarios.byId(scId)
+        scenario = base
+        title = (req["title"] as? String) ?: "${base.name}·怪谈副本"
+
+        val custom = (req["custom_rules"] as? List<*>)?.filterNotNull()?.map { it.toString() }?.filter { it.isNotBlank() } ?: emptyList()
+        val mode = (req["custom_rules_mode"] as? String) ?: "append"
+        var rawRules = if (mode == "replace" && custom.isNotEmpty()) custom else base.rules + custom
+        if (rawRules.isEmpty()) rawRules = base.rules
+        val corruptionMode = (req["corruption_mode"] as? String) ?: "mixed"
+        rules = RulesEngine.parseRules(rawRules, seed, corruptionMode).toMutableList()
+
+        maxTurns = max(2, min(7, ((req["nights_to_survive"] as? Number)?.toInt() ?: 4)))
+        difficulty = (req["difficulty"] as? String) ?: "normal"
+
+        inventory.addAll(base.items.take(2))
+        rooms.addAll(base.rooms.map { Room(it.first, it.second, it.third) })
+        currentRoom = rooms[0].id
+
+        var nAnomaly = if (difficulty == "hard" || (maxTurns >= 5 && rules.size >= 6)) 2 else 1
+        nAnomaly = min(nAnomaly, 3)
+        val names = listOf("林晚", "陈默", "老周", "苏叶", "阿凯")
+        val slots = listOf("survivor_1", "survivor_2", "survivor_3", "survivor_4", "survivor_5")
+        val anoIdx = rng.ints(0, 5).distinct().limit(nAnomaly.toLong()).toArray().toSet()
+        val falses = rules.filter { !it.isTrue }.map { it.id }
+        val trues = rules.filter { it.isTrue }.map { it.id }
+        val allIds = rules.map { it.id }
+        for (i in 0 until 5) {
+            val isAno = i in anoIdx
+            // 信念片段：异常偏向假规则，正常人拿真规则夹杂个别假规则
+            val bel = if (isAno) {
+                (falses.take(3) + allIds.sample(rng, min(2, allIds.size))).distinct()
+            } else {
+                val pool = trues.ifEmpty { allIds }
+                val b = pool.sample(rng, min(3, pool.size)).toMutableList()
+                if (falses.isNotEmpty() && rng.nextDouble() < 0.5) b.add(falses.random(rng))
+                b.distinct()
+            }
+            aiPlayers.add(
+                AiPlayer(
+                    id = "P${i + 1}", name = names[i], slot = slots[i],
+                    persona = com.rulebook.game.ai.Prompts.SURVIVOR_PERSONAS[slots[i]] ?: "幸存者",
+                    isAnomaly = isAno, beliefs = bel.toMutableList(),
+                    suspicion = (0 until 5).filter { it != i }
+                        .associate { "P${it + 1}" to rng.nextInt(3).toDouble() }.toMutableMap(),
+                )
+            )
+        }
+
+        log("system", "【$title】\n${base.background}")
+        log("rule", "第 1 夜开始。墙上的守则共有 ${rules.size} 条（其中混有被人篡改或凭空多出来的假规则）。" +
+            "你们之中混进了 $nAnomaly 个「它」。活过 $maxTurns 夜迎来黎明，或在夜间审判中放逐全部异常。" +
+            "在「探索」中验证规则真伪，在「讨论/投票」中找出异常。你的言行会影响大家对你的判断。")
+        log("narration", listOf(
+            "头顶的灯管轻轻嗡鸣了一声，墙上的守则纸角无风自动。",
+            "远处传来一声很轻的关门声。你数了数在场的人，好像哪里不对。",
+            "空气里浮起铁锈味，有人在低声念着墙上的某一条规则。",
+        ).random(rng))
+    }
+
+    private fun <T> List<T>.sample(rng: Random, n: Int): List<T> =
+        this.toMutableList().also { it.shuffle(rng) }.take(n)
+
+    private fun log(kind: String, text: String, speaker: String? = null, modelTag: String? = null, reveal: Boolean = false) {
+        logs.add(
+            LogEntry(
+                id = logs.size + 1, turn = turn, phase = phase, kind = kind, text = text,
+                speaker = speaker, modelTag = modelTag,
+                time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()), reveal = reveal,
+            )
+        )
+    }
+
+    fun roomName(rid: String): String = rooms.firstOrNull { it.id == rid }?.name ?: rid
+
+    private fun aliveAis(): List<AiPlayer> = aiPlayers.filter { it.alive }
+
+    private fun context(): SpeakContext {
+        val recent = logs.takeLast(18).map { "[${it.kind}] ${if (it.speaker != null) it.speaker + ":" else ""}${it.text.take(120)}" }
+        val lastPe = logs.lastOrNull { it.kind == "event" }?.text ?: ""
+        return SpeakContext(
+            beat = beat, turn = turn, seed = seed, recentLogs = recent,
+            suspects = aliveAis().filter { it.marked }.map { it.name },
+            lastPlayerEvent = lastPe,
+        )
+    }
+
+    private fun appendAiSpeeches(speeches: Map<String, String>) {
+        for (p in aiPlayers) {
+            val t = speeches[p.id] ?: continue
+            val healthy = director.slotStatus[p.slot]?.healthy ?: false
+            val modelTag = if (healthy) cfg[p.slot]?.model ?: "-" else "离线人格"
+            log("chat", t, speaker = p.name, modelTag = modelTag)
+        }
+    }
+
+    private fun checkDeath(): Boolean {
+        if (san <= 0 && result == null) {
+            san = 0
+            finish(false, "你成为了规则的一部分",
+                "你最后听见的是自己的声音在替那条规则念出下一句。第二天，人们在新贴的守则末尾发现了一行熟悉的笔迹——那是你留给后来者的忠告。")
+            return true
+        }
+        return false
+    }
+
+    private fun finish(win: Boolean, t: String, text: String) {
+        phase = "ended"
+        busy = false
+        result = GameResult(
+            win = win, title = t, text = text,
+            truths = rules.map { Triple(it.num, it.text, it.isTrue) },
+            anomalies = aiPlayers.filter { it.isAnomaly }.map { it.name },
+        )
+        log("system", "【结局·$t】$text")
+    }
+
+    /** 主入口（对应 game.py handle） */
+    suspend fun handle(act: Action): PublicState {
+        if (busy) throw GameException("AI 正在思考或事件结算中，请稍候（前端会短暂禁用按钮）")
+        if (phase == "ended" && act.type != "restart") throw GameException("本局已结束，可开启新的怪谈副本")
+        try {
+            busy = true
+            when (act.type) {
+                "move" -> { busy = false; move(act.room) }
+                "explore" -> { busy = false; explore() }
+                "choose" -> choose(act.option)
+                "search" -> { busy = false; search() }
+                "use_item" -> { busy = false; useItem(act.item ?: "") }
+                "speak" -> speak((act.text ?: "").trim())
+                "end_explore" -> endExplore()
+                "vote" -> vote(act.target ?: "skip")
+                else -> { busy = false; throw GameException("未知操作: ${act.type}") }
+            }
+        } finally {
+            busy = false
+            busyLabel = ""
+        }
+        return toPublic()
+    }
+
+    // ---------- 探索阶段动作 ----------
+    private fun move(room: String?) {
+        if (phase != "explore") return
+        val rid = room ?: return
+        if (rooms.any { it.id == rid }) {
+            currentRoom = rid
+            val rdesc = rooms.first { it.id == rid }.desc
+            log("story", "你来到【${roomName(rid)}】。$rdesc")
+        }
+    }
+
+    private fun explore() {
+        if (phase != "explore" || pendingEvent != null) return
+        val k = "$turn:$currentRoom"
+        if ((roomExplores[k] ?: 0) >= 2) {
+            log("story", "【${roomName(currentRoom)}】这一夜能查的地方都查过了，再去其他房间看看吧，或者结束探索进入夜间审判。")
+            return
+        }
+        roomExplores[k] = (roomExplores[k] ?: 0) + 1
+        val events = RulesEngine.buildEventsForRoom(currentRoom, roomName(currentRoom), rules, rng)
+        val fresh = events.filter { e -> e.ruleId == null || !usedRuleEvents.contains(e.ruleId) }
+        val ev = fresh.randomOrNull(rng) ?: events.random(rng)
+        pendingEvent = ev
+        log("story", "【遭遇 · ${ev.title}】\n${ev.desc}")
+    }
+
+    private suspend fun choose(optionId: String?) {
+        if (phase != "explore") return
+        val ev = pendingEvent ?: return
+        val rule = rules.firstOrNull { it.id == ev.ruleId }
+        val opt = ev.options.firstOrNull { it.id == optionId } ?: ev.options[0]
+        val res = RulesEngine.resolveOption(rule, opt.id, rng)
+        san = min(maxSan, san + res.sanDelta)
+        if (res.reveal != null && rule != null) rule.publicStatus = res.reveal
+        if (res.hintTrue != null && rule != null) rule.hintTrue = res.hintTrue
+        if (res.gotClue) {
+            clues += 1
+            if (rng.nextDouble() < 0.4 && scenario.items.isNotEmpty()) {
+                val it = scenario.items.random(rng)
+                if (!inventory.contains(it)) inventory.add(it)
+            }
+        }
+        if (opt.id == "defy" && rule != null && rule.isTrue) {
+            // 当众违背真规则，会引来正常 AI 的怀疑
+            for (p in aliveAis()) p.suspicion["me"] = (p.suspicion["me"] ?: 0.0) + 1.0
+        }
+        if (rule != null) usedRuleEvents.add(rule.id)
+        pendingEvent = null
+        log("event", "你的选择：${opt.label}\n${res.text}")
+        beat += 1
+        busyLabel = "幸存者正在议论你的举动…"
+        // 抽 2~3 名存活 AI 对玩家刚才的行为即时反应
+        val pool = aliveAis().toMutableList().also { it.shuffle(rng) }.take(min(3, aliveAis().size))
+        val speeches = director.speakBatch(pool, rules, context().copy(lastPlayerEvent = res.text))
+        appendAiSpeeches(speeches)
+        checkDeath()
+    }
+
+    private fun search() {
+        if (phase != "explore" || searched[currentRoom] == turn) return
+        searched[currentRoom] = turn
+        val lines = mutableListOf<String>()
+        val unknown = rules.filter { it.publicStatus == RuleStatus.UNKNOWN }
+        if (unknown.isNotEmpty() && rng.nextDouble() < 0.65) {
+            val r = unknown.random(rng)
+            r.publicStatus = if (r.isTrue) RuleStatus.TRUE else RuleStatus.FALSE
+            clues += 1
+            lines.add("你找到一份被撕掉一半的交接记录，上面清楚佐证了第 ${r.num} 条是【${if (r.isTrue) "真规则" else "假规则"}】！")
+        } else {
+            val alive = aliveAis()
+            if (alive.isNotEmpty()) {
+                val t = alive.random(rng)
+                val truthful = rng.nextDouble() < 0.65
+                val looksSus = (t.isAnomaly && truthful) || (!t.isAnomaly && !truthful)
+                if (looksSus) {
+                    lines.add("你用房间的金属小镜照了照众人离开的方向——镜子里一闪而过的倒影让【${t.name}】显得很不对劲（污染读数异常，仅供参考）。")
+                    for (p in alive) if (p.id != t.id) p.suspicion[t.id] = (p.suspicion[t.id] ?: 0.0) + 1.5
+                } else {
+                    lines.add("温度计量下来，【${t.name}】刚才坐过的位置体温余温是正常的——TA 大概率是活人。")
+                }
+            }
+        }
+        if (rng.nextDouble() < 0.45 && scenario.items.isNotEmpty()) {
+            val pool = scenario.items.filter { !inventory.contains(it) }
+            if (pool.isNotEmpty()) {
+                val item = pool.random(rng)
+                inventory.add(item)
+                lines.add("搜到道具【$item】，已放入随身物品。")
+            }
+        }
+        if (lines.isEmpty()) {
+            lines.add("你只找到了一些潮湿的纸屑，纸屑上用指甲划着：'别全信墙上的字。'（SAN -2）")
+            san -= 2
+        }
+        log("event", lines.joinToString("\n"))
+        checkDeath()
+    }
+
+    private fun useItem(itemName: String) {
+        if (!inventory.contains(itemName)) return
+        inventory.remove(itemName)
+        when (listOf("heal", "verify", "cleanse").random(rng)) {
+            "heal" -> {
+                san = min(maxSan, san + 16)
+                log("event", "你使用了【$itemName】稳住心神。远处的杂音似乎远了一些。（SAN +16）")
+            }
+            "verify" -> {
+                val unk = rules.filter { it.publicStatus == RuleStatus.UNKNOWN }
+                if (unk.isNotEmpty()) {
+                    val r = unk.random(rng)
+                    r.publicStatus = if (r.isTrue) RuleStatus.TRUE else RuleStatus.FALSE
+                    log("event", "你借助【$itemName】映出了字迹被涂改的痕迹——第 ${r.num} 条被确认为【${if (r.isTrue) "真规则" else "假规则"}】！")
+                } else {
+                    san = min(maxSan, san + 12)
+                    log("event", "所有规则已有定论，【$itemName】化作了让你安心的微光。（SAN +12）")
+                }
+            }
+            else -> {
+                san = min(maxSan, san + 8)
+                log("event", "【$itemName】在你掌心发烫，替你挡下一次阴冷的窥视。（SAN +8）")
+            }
+        }
+    }
+
+    private suspend fun speak(text: String) {
+        if (text.isEmpty()) return
+        if (phase != "explore" && phase != "judge") return
+        log("chat", text.take(300), speaker = "你（玩家）", modelTag = "human")
+        busyLabel = "幸存者们正在回应你…"
+        var pool = aliveAis().toMutableList()
+        if (phase == "explore") {
+            pool.shuffle(rng)
+            pool = pool.toMutableList().apply { if (size > 3) subList(3, size).clear() }
+        }
+        // 玩家质疑异常会影响 AI 对玩家的怀疑
+        for (p in pool) {
+            if (p.isAnomaly && ("你不是人" in text || "你是异常" in text || (p.name in text && "投" in text))) {
+                p.suspicion["me"] = (p.suspicion["me"] ?: 0.0) + 0.5
+            }
+        }
+        val speeches = director.speakBatch(pool, rules, context().copy(playerSpeech = text.take(200)))
+        appendAiSpeeches(speeches)
+        beat += 1
+    }
+
+    // ---------- 夜间结算 + 审判阶段 ----------
+    private suspend fun endExplore() {
+        if (phase != "explore" || pendingEvent != null) return
+        busyLabel = "夜幕降临，异常正在行动…"
+        // 1) AI 夜间私下行动简报（确定性引擎模拟）
+        val briefs = mutableListOf<String>()
+        for (p in aliveAis()) {
+            val rm = rooms.random(rng)
+            if (p.isAnomaly) {
+                if (rng.nextDouble() < 0.45) {
+                    val dmg = 4 + rng.nextInt(5)
+                    san -= dmg
+                    briefs.add("后半夜，你听见有人贴着门缝念第 ${rules.random(rng).num} 条，声音像极了【${p.name}】的嗓音，醒来时后颈全是冷汗。（SAN -$dmg）")
+                } else {
+                    briefs.add("守夜人瞥见【${p.name}】独自去了【${rm.name}】，脚步很轻，回来时鞋底沾着暗红色的灰。")
+                }
+            } else {
+                briefs.add("【${p.name}】夜里摸去了【${rm.name}】，天亮前带回一句嘟囔：「那边有地方的规矩跟咱们听到的不一样。」")
+            }
+        }
+        for (b in briefs) log("story", b)
+        beat += 1
+        busyLabel = "审判开始，幸存者们各执一词…"
+        // 2) 全体存活 AI 审判讨论
+        appendAiSpeeches(director.speakBatch(aliveAis(), rules, context()))
+        // 3) 主持人播报
+        val summary = briefs.take(2).joinToString("；") { it.take(36) }
+        val fallback = listOf(
+            "第 $turn 夜还没过完。广播里响起沙沙的电流声：『活到现在的人，未必都是人。请在天亮前投出你们怀疑的名字。』",
+            "走廊尽头的钟敲了十三下。今晚有人验证了一条活路，也有人把命押在了假规则上。该投票了。",
+            "夜风从门缝里灌进来。墙上的某条守则字迹似乎又淡了一点——留给你们犹豫的时间不多了。",
+        ).random(rng)
+        val nar = director.narrate("本夜事件摘要：$summary。当前进入规则审判投票阶段，请播报。", fallback)
+        log("narration", nar, speaker = "夜间广播", modelTag = "host")
+        phase = "judge"
+        votes.clear()
+        voteReasons.clear()
+        checkDeath()
+    }
+
+    private suspend fun vote(targetIn: String) {
+        if (phase != "judge") return
+        val aliveIds = aliveAis().map { it.id }
+        val target = if (targetIn in aliveIds || targetIn == "skip") targetIn else "skip"
+        votes["player_done"] = "true"
+        votes["player"] = target
+        val tname = aiPlayers.firstOrNull { it.id == target }?.name ?: "跳过投票（不指认任何人）"
+        log("vote", "你投给了：$tname", speaker = "投票")
+
+        busyLabel = "其他幸存者正在投票…"
+        // AI 投票：异常或深度怀疑玩家的 AI 可能投玩家
+        val candOpts = aiPlayers.filter { it.alive }.map { Triple(it.id, it.name, it.isAnomaly) } +
+            Triple("me", "你（玩家）", false)
+        val tasks = aliveAis().map { p ->
+            val susMe = p.suspicion["me"] ?: 0.0
+            if ((p.isAnomaly && rng.nextDouble() < 0.28) || (susMe >= 3 && rng.nextDouble() < 0.6)) {
+                "me" to listOf(
+                    "刚才那个试探反应太奇怪了，我怀疑你被污染了。",
+                    "大家都在守规矩，只有他一直在赌，我觉得不对劲。",
+                    "对不起，但我真觉得他从刚才起就不太像正常人了。",
+                ).random(rng)
+            } else {
+                director.vote(p, candOpts, rules, context())
+            }
+        }
+        val results = tasks // 已按顺序返回（协程内部并行）
+        val counts = mutableMapOf<String, MutableList<String>>()
+        aliveAis().forEachIndexed { i, p ->
+            val (tid, reason) = results[i]
+            votes[p.id] = tid
+            voteReasons[p.id] = reason
+            counts.getOrPut(tid) { mutableListOf() }.add(p.name)
+            log("vote", "投给【${nameOf(tid)}】 —— “$reason”", speaker = p.name)
+        }
+        counts.getOrPut(target) { mutableListOf() }.add("你")
+
+        // 计算被放逐者（唯一最高票才放逐）
+        val ranked = counts.entries.sortedByDescending { it.value.size }
+        val topN = ranked.firstOrNull()?.value?.size ?: 0
+        val leaders = ranked.filter { it.value.size == topN }.map { it.key }
+        val summaryLines = ranked.filter { it.key != "skip" }
+            .map { "${nameOf(it.key)} 得 ${it.value.size} 票（${it.value.joinToString("、")}）" }
+            .ifEmpty { listOf("今晚众人选择了沉默，没有人被投票出局。") }
+
+        if (leaders.size == 1 && leaders[0] != "skip") {
+            val outId = leaders[0]
+            if (outId == "me") {
+                log("vote", summaryLines.joinToString("\n") + "\n\n平票之外的最高票指向了你。他们害怕地把你推进了黑暗的里间，锁上了门……")
+                finish(false, "多数人的善意",
+                    "你成了今夜被公投出来的「异常」。门外有人哭着道歉，也有人长舒一口气。而在真正漆黑的走廊尽头，某个东西笑出了声。")
+                return
+            }
+            val out = aiPlayers.first { it.id == outId }
+            out.alive = false
+            log("vote", summaryLines.joinToString("\n"))
+            if (out.isAnomaly) {
+                out.status = "已净化"
+                out.revealedRole = "anomaly"
+                log("event", "【审判结果】${out.name} 被留在亮着灯的房间里。午夜钟声响起时，TA 的影子开始像墨一样化开——【${out.name} 就是「它」伪装的异常！】成功净化一个污染源。", reveal = true)
+                beat += 1
+                val fb = "${out.name}的身体在黑雾里散成灰，但剩下的呼吸声里，也许还混着别的东西。"
+                val nar = director.narrate("被投票出局的是${out.name}，经审判确认它正是异常，已被净化。请播报。", fb)
+                log("narration", nar, speaker = "夜间广播", modelTag = "host")
+                if (aiPlayers.filter { it.isAnomaly }.all { !it.alive }) {
+                    san = min(maxSan, san + 10)
+                    finish(true, "黎明之前，雾散了",
+                        "最后一个异常在你眼前崩解。第一缕真正的晨光穿过窗户照在守则上，那些假规则的字迹一条条褪去。你活下来了，并且亲手把真相从谎言里剔了出来。")
+                    return
+                }
+            } else {
+                out.status = "被放逐（无辜）"
+                out.revealedRole = "human"
+                san -= 12
+                val unk = rules.filter { it.publicStatus == RuleStatus.UNKNOWN }
+                var relic = ""
+                if (unk.isNotEmpty()) {
+                    val r = unk.random(rng)
+                    r.publicStatus = if (r.isTrue) RuleStatus.TRUE else RuleStatus.FALSE
+                    val tw = if (r.isTrue) "真的" else "假的"
+                    relic = "被拖走前，TA 死死攥着你的袖子喊出最后一句话：『第 ${r.num} 条……我亲眼看过的，第 ${r.num} 条是$tw！』"
+                }
+                log("event", "【审判结果】${out.name} 被众人放逐。黑雾散去后，地上只留着 TA 的一只鞋——TA 只是个普通人！$relic（误杀无辜，SAN -12）")
+                if (checkDeath()) return
+            }
+        } else {
+            log("vote", summaryLines.joinToString("\n") + "\n\n【审判结果】出现了平票或全员弃票。灯忽然全灭了十秒，再亮起时，桌上的守则少了一角——谁也说不清算不算好事。")
+            san -= 4
+            if (checkDeath()) return
+        }
+
+        // 下一夜或黎明结算
+        if (turn >= maxTurns) {
+            val aliveAno = aiPlayers.filter { it.isAnomaly && it.alive }.map { it.name }
+            if (aliveAno.isNotEmpty()) {
+                finish(true, "惨胜：把怪物留在昨夜",
+                    "天亮了，出口终于出现。你活了下来，但回头望去，${aliveAno.joinToString("、")}站在人群里对你笑了笑——TA 跟着你一起走出了那扇门。（你撑到了黎明，但未能揪出全部异常）")
+            } else {
+                finish(true, "真正的黎明", "阳光照进走廊，所有影子都在正确的位置。你靠自己的判断活到了天亮，也拆穿了这里的谎言。")
+            }
+            return
+        }
+        turn += 1
+        phase = "explore"
+        votes.clear()
+        voteReasons.clear()
+        usedRuleEvents.clear()
+        pendingEvent = null
+        san = min(maxSan, san + 6)
+        log("rule", "第 $turn 夜开始了。昨晚死掉的人没有回来，墙上的字却好像又多了一行……（进入新一夜，SAN 略回升 +6；可继续探索验证规则）")
+    }
+
+    private fun nameOf(tid: String): String = when (tid) {
+        "skip" -> "跳过投票"
+        "me", "player" -> "你（玩家）"
+        else -> aiPlayers.firstOrNull { it.id == tid }?.name ?: tid
+    }
+
+    // ---------- 状态快照（供 Compose UI 消费） ----------
+    fun toPublic(): PublicState {
+        val ais = aiPlayers.map { p ->
+            val sc = cfg[p.slot] ?: SlotConfig()
+            val st = director.slotStatus[p.slot]
+            AiCardView(
+                id = p.id, name = p.name, slot = p.slot, alive = p.alive,
+                status = p.status, revealedRole = p.revealedRole,
+                model = sc.model.ifEmpty { "-" }, provider = sc.provider,
+                health = when {
+                    sc.provider == "mock" -> "离线人格"
+                    st?.healthy == false -> "离线人格兜底"
+                    else -> "真实模型就绪/待命"
+                },
+                personaShort = p.persona.split("。")[0],
+            )
+        }
+        val can = mutableMapOf(
+            "move" to false, "explore" to false, "choose" to false, "search" to false,
+            "speak" to (phase == "explore" || phase == "judge"),
+            "end_explore" to false, "vote" to false, "use_item" to inventory.isNotEmpty(),
+        )
+        val curExplored = roomExplores["$turn:$currentRoom"] ?: 0
+        if (phase == "explore" && !busy) {
+            can["move"] = true
+            can["explore"] = pendingEvent == null && curExplored < 2
+            can["choose"] = pendingEvent != null
+            can["search"] = searched[currentRoom] != turn && pendingEvent == null
+            can["end_explore"] = pendingEvent == null
+        } else if (phase == "judge" && !busy) {
+            can["vote"] = !votes.containsKey("player_done")
+        }
+        val roomViews = rooms.map { r ->
+            val k = "$turn:${r.id}"
+            r.copy(
+                searchedThisTurn = searched[r.id] == turn,
+                exploredThisTurn = (roomExplores[k] ?: 0) >= 1,
+                exploreFull = (roomExplores[k] ?: 0) >= 2,
+            )
+        }
+        return PublicState(
+            id = id, title = title, scenarioName = scenario.name, tagline = scenario.tagline,
+            turn = turn, maxTurns = maxTurns, phase = phase, busy = busy, busyLabel = busyLabel,
+            san = san, maxSan = maxSan, clues = clues,
+            inventory = inventory.toList(), currentRoom = currentRoom,
+            currentRoomName = roomName(currentRoom),
+            rooms = roomViews, rules = rules.toList(), aiPlayers = ais,
+            pendingEvent = pendingEvent,
+            votes = votes.toMap(), voteReasons = voteReasons.toMap(),
+            logs = logs.takeLast(160), can = can, result = result,
+            nAnomalyTotal = aiPlayers.count { it.isAnomaly },
+            nAnomalyAlive = aiPlayers.count { it.isAnomaly && it.alive },
+            modelSummary = ais.map { it.model }.distinct().sorted().joinToString(", "),
+        )
+    }
+}
+
+private fun <T> List<T>.random(rng: Random): T = this[rng.nextInt(size)]
+private fun <T> List<T>.randomOrNull(rng: Random): T? = if (isEmpty()) null else this[rng.nextInt(size)]

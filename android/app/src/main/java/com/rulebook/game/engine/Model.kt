@@ -1,0 +1,127 @@
+package com.rulebook.game.engine
+
+/** 引擎数据模型（v2.0 原生重构：进程内数据类，无 JSON 中间层） */
+
+enum class RuleStatus { UNKNOWN, TRUE, FALSE }
+
+data class Rule(
+    val id: String,
+    val num: Int,
+    val text: String,
+    val tags: List<String>,
+    val polarity: String,          // taboo | mandatory | neutral
+    val isTrue: Boolean,
+    var publicStatus: RuleStatus = RuleStatus.UNKNOWN,
+    var hintTrue: Boolean? = null,
+)
+
+data class Room(
+    val id: String,
+    val name: String,
+    val desc: String,
+    var searchedThisTurn: Boolean = false,
+    var exploredThisTurn: Boolean = false,
+    var exploreFull: Boolean = false,
+)
+
+data class EventOption(val id: String, val label: String)
+
+data class PendingEvent(
+    val title: String,
+    val desc: String,
+    val ruleId: String?,           // null = 无对应规则
+    val options: List<EventOption>,
+)
+
+data class LogEntry(
+    val id: Int,
+    val turn: Int,
+    val phase: String,
+    val kind: String,              // system|rule|narration|story|event|chat|vote
+    val text: String,
+    val speaker: String?,
+    val modelTag: String?,
+    val time: String,
+    val reveal: Boolean = false,
+)
+
+data class AiPlayer(
+    val id: String,
+    val name: String,
+    val slot: String,
+    val persona: String,
+    val isAnomaly: Boolean,
+    var alive: Boolean = true,
+    var status: String = "在场",
+    var revealedRole: String? = null,
+    val beliefs: MutableList<String>,
+    val suspicion: MutableMap<String, Double>,
+    var marked: Boolean = false,
+)
+
+data class GameResult(
+    val win: Boolean,
+    val title: String,
+    val text: String,
+    val truths: List<Triple<Int, String, Boolean>>, // num, text, isTrue
+    val anomalies: List<String>,
+)
+
+data class AiCardView(
+    val id: String,
+    val name: String,
+    val slot: String,
+    val alive: Boolean,
+    val status: String,
+    val revealedRole: String?,
+    val model: String,
+    val provider: String,
+    val health: String,
+    val personaShort: String,
+)
+
+data class RoomView(
+    val room: Room,
+)
+
+data class PublicState(
+    val id: String,
+    val title: String,
+    val scenarioName: String,
+    val tagline: String,
+    val turn: Int,
+    val maxTurns: Int,
+    val phase: String,
+    val busy: Boolean,
+    val busyLabel: String,
+    val san: Int,
+    val maxSan: Int,
+    val clues: Int,
+    val inventory: List<String>,
+    val currentRoom: String,
+    val currentRoomName: String,
+    val rooms: List<Room>,
+    val rules: List<Rule>,
+    val aiPlayers: List<AiCardView>,
+    val pendingEvent: PendingEvent?,
+    val votes: Map<String, String>,
+    val voteReasons: Map<String, String>,
+    val logs: List<LogEntry>,
+    val can: Map<String, Boolean>,
+    val result: GameResult?,
+    val nAnomalyTotal: Int,
+    val nAnomalyAlive: Int,
+    val modelSummary: String,
+)
+
+data class Action(
+    val type: String,              // move|explore|choose|search|use_item|speak|end_explore|vote
+    val room: String? = null,
+    val option: String? = null,
+    val item: String? = null,
+    val text: String? = null,
+    val target: String? = null,
+)
+
+/** 引擎异常：由 UI 层捕获展示 */
+class GameException(message: String) : Exception(message)
