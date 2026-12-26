@@ -18,6 +18,7 @@ struct Session {
     llama_context* ctx = nullptr;
     int n_ctx = 2048;
     std::vector<llama_token> kv_prompt;  // 已驻留在 KV 缓存中的提示词 token，用于前缀复用
+    bool kv_valid = false;               // KV 是否与 kv_prompt 完全一致（由本 Session 独占维护）
     long last_cached = 0;
     long last_prompt_n = 0;
     long last_gen_tokens = 0;
@@ -106,9 +107,7 @@ Java_com_rulebook_game_LlamaJni_nativeGenerate(JNIEnv* env, jclass, jlong ptr, j
     }
 
     // 计算与上次提示词的最长公共前缀（LCP），只淘汰并预填充分歧后缀（借鉴 MobiInfer 前缀缓存复用）
-    llama_pos pos_max = llama_kv_cache_seq_pos_max(s->ctx, 0);
-    if (s->kv_prompt.empty() != (pos_max < 0) ||
-        (!s->kv_prompt.empty() && pos_max != static_cast<llama_pos>(s->kv_prompt.size() - 1))) {
+    if (!s->kv_valid) {
         llama_kv_cache_clear(s->ctx);
         s->kv_prompt.clear();
     }
@@ -141,6 +140,7 @@ Java_com_rulebook_game_LlamaJni_nativeGenerate(JNIEnv* env, jclass, jlong ptr, j
         llama_batch_free(batch);
         llama_kv_cache_clear(s->ctx);
         s->kv_prompt.clear();
+        s->kv_valid = false;
         return env->NewStringUTF("");
     }
     auto t_pre1 = std::chrono::steady_clock::now();
@@ -193,6 +193,7 @@ Java_com_rulebook_game_LlamaJni_nativeGenerate(JNIEnv* env, jclass, jlong ptr, j
     // 淘汰生成的回答 token，保留提示词 KV 供下一轮复用
     llama_kv_cache_seq_rm(s->ctx, 0, static_cast<llama_pos>(tokens.size()), -1);
     s->kv_prompt = tokens;
+    s->kv_valid = true;
 
     std::string clean = sanitize_for_jni(output);
     LOGI("generated chars=%zu cached_prefix=%ld/%ld prefill=%ldms decode=%ldms",
