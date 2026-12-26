@@ -1,0 +1,86 @@
+{
+  "engine": "auto",
+  "ollama_url": "http://127.0.0.1:11434",
+  "llamacpp": {
+    "host": "127.0.0.1",
+    "base_port": 11501,
+    "ctx_size": 4096,
+    "threads": 4,
+    "gpu_layers": 0,
+    "hf_mirror": "https://hf-mirror.com",
+    "hf_official": "https://huggingface.co"
+  },
+  "timeout_seconds": 60,
+  "slots": {
+    "host": {
+      "label": "主持人·旁白",
+      "provider": "ollama",
+      "model": "qwen2.5:3b",
+      "gguf_repo": "Qwen/Qwen2.5-3B-Instruct-GGUF",
+      "gguf_file": "qwen2.5-3b-instruct-q4_k_m.gguf",
+      "temperature": 0.85,
+      "max_tokens": 260
+    },
+    "survivor_1": {
+      "label": "林晚·急诊护士",
+      "provider": "ollama",
+      "model": "qwen2.5:1.5b",
+      "gguf_repo": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+      "gguf_file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "temperature": 0.8,
+      "max_tokens": 150
+    },
+    "survivor_2": {
+      "label": "陈默·后端程序员",
+      "provider": "ollama",
+      "model": "llama3.2:3b",
+      "gguf_repo": "bartowski/Llama-3.2-3B-Instruct-GGUF",
+      "gguf_file": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+      "temperature": 0.7,
+      "max_tokens": 150
+    },
+    "survivor_3": {
+      "label": "老周·退休保安",
+      "provider": "ollama",
+      "model": "gemma2:2b",
+      "gguf_repo": "bartowski/gemma-2-2b-it-GGUF",
+      "gguf_file": "gemma-2-2b-it-Q4_K_M.gguf",
+      "temperature": 0.85,
+      "max_tokens": 150
+    },
+    "survivor_4": {
+      "label": "苏叶·民俗学研究生",
+      "provider": "ollama",
+      "model": "deepseek-r1:1.5b",
+      "gguf_repo": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+      "gguf_file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "temperature": 0.9,
+      "max_tokens": 220
+    },
+    "survivor_5": {
+      "label": "阿凯·夜班骑手",
+      "provider": "ollama",
+      "model": "qwen2.5:3b",
+      "gguf_repo": "Qwen/Qwen2.5-3B-Instruct-GGUF",
+      "gguf_file": "qwen2.5-3b-instruct-q4_k_m.gguf",
+      "temperature": 0.95,
+      "max_tokens": 150
+    }
+  },
+  "presets": {
+    "ollama": [
+      "qwen2.5:3b", "qwen2.5:1.5b", "llama3.2:3b", "gemma2:2b", "deepseek-r1:1.5b"
+    ],
+    "quick_dual_model": {
+      "label": "省内存双模型模式（仅加载 qwen2.5:3b 与 qwen2.5:1.5b 两个模型）",
+      "assignment": {
+        "host": "qwen2.5:3b",
+        "survivor_1": "qwen2.5:1.5b",
+        "survivor_2": "qwen2.5:3b",
+        "survivor_3": "qwen2.5:1.5b",
+        "survivor_4": "qwen2.5:1.5b",
+        "survivor_5": "qwen2.5:3b"
+      }
+    }
+  }
+}

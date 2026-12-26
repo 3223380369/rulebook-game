@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+android {
+    namespace 'com.rulebook.game'
+    compileSdk 34
+    ndkVersion "26.3.11579264"
+
+    defaultConfig {
+        applicationId 'com.rulebook.game'
+        minSdk 26
+        targetSdk 34
+        versionCode 2
+        versionName '1.1.0'
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments "-DLLAMA_BUILD_COMMON=ON", "-DGGML_NATIVE=OFF", "-DGGML_LLAMAFILE=OFF"
+                cFlags "-O3"
+                cppFlags "-O3", "-frtti", "-fexceptions"
+            }
+        }
+        python {
+            version "3.11"
+            // 引擎只用 Python 标准库，零 pip 依赖、构建稳定
+            buildPython "python3"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+    packaging {
+        resources {
+            excludes += ["META-INF/*"]
+        }
+    }
+}
+
+dependencies {
+}

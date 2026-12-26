@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+user_data/
+*.egg-info/
+android/.gradle/
+android/local.properties
+android/app/build/
+android/third_party/
+*.part
+.DS_Store
+**/.cxx/
+prebuilt/
+android/third_party/

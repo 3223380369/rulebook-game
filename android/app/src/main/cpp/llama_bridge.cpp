@@ -1,0 +1,172 @@
+#include <jni.h>
+#include <android/log.h>
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+#include "llama.h"
+#include "common.h"
+
+#define TAG "RulebookLlama"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
+
+namespace {
+struct Session {
+    llama_model* model = nullptr;
+    llama_context* ctx = nullptr;
+    int n_ctx = 2048;
+};
+
+// 过滤非 BMP 的 4 字节 UTF-8 字符，避免 JNI NewStringUTF (Modified UTF-8) 出现乱码
+std::string sanitize_for_jni(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size();) {
+        unsigned char c = static_cast<unsigned char>(in[i]);
+        size_t len = 1;
+        if ((c & 0xE0) == 0xC0) len = 2;
+        else if ((c & 0xF0) == 0xE0) len = 3;
+        else if ((c & 0xF8) == 0xF0) len = 4;
+        if (len == 4 || i + len > in.size()) {
+            i += len;
+            continue;
+        }
+        out.append(in, i, len);
+        i += len;
+    }
+    return out;
+}
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_rulebook_game_LlamaJni_nativeBackendInit(JNIEnv*, jclass) {
+    static bool inited = false;
+    if (!inited) {
+        llama_backend_init();
+        inited = true;
+    }
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_rulebook_game_LlamaJni_nativeLoad(JNIEnv* env, jclass, jstring modelPath, jint nCtx, jint nThreads) {
+    const char* path = env->GetStringUTFChars(modelPath, nullptr);
+    LOGI("loading model: %s", path);
+    llama_model_params mp = llama_model_default_params();
+    mp.n_gpu_layers = 0;
+    llama_model* model = llama_model_load_from_file(path, mp);
+    env->ReleaseStringUTFChars(modelPath, path);
+    if (!model) {
+        LOGE("failed to load model");
+        return 0;
+    }
+    llama_context_params cp = llama_context_default_params();
+    cp.n_ctx = static_cast<uint32_t>(std::max(1024, nCtx));
+    cp.n_threads = std::max(2, std::min(8, nThreads));
+    cp.n_threads_batch = cp.n_threads;
+    llama_context* ctx = llama_init_from_model(model, cp);
+    if (!ctx) {
+        llama_model_free(model);
+        return 0;
+    }
+    auto* s = new Session();
+    s->model = model;
+    s->ctx = ctx;
+    s->n_ctx = static_cast<int>(cp.n_ctx);
+    return reinterpret_cast<jlong>(s);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_rulebook_game_LlamaJni_nativeGenerate(JNIEnv* env, jclass, jlong ptr, jstring prompt, jint maxTokens, jfloat temperature) {
+    auto* s = reinterpret_cast<Session*>(ptr);
+    if (!s || !s->ctx || !s->model) {
+        return env->NewStringUTF("");
+    }
+    llama_kv_cache_clear(s->ctx);
+    const char* cstr = env->GetStringUTFChars(prompt, nullptr);
+    std::string text(cstr);
+    env->ReleaseStringUTFChars(prompt, cstr);
+
+    std::vector<llama_token> tokens = common_tokenize(s->ctx, text, true, true);
+    if (tokens.empty()) return env->NewStringUTF("");
+
+    const int n_ctx = s->n_ctx;
+    if (static_cast<int>(tokens.size()) > n_ctx - 64) {
+        int overflow = static_cast<int>(tokens.size()) - (n_ctx - 64);
+        tokens.erase(tokens.begin(), tokens.begin() + overflow);
+    }
+    int budget = std::max(16, std::min(static_cast<int>(maxTokens), n_ctx - static_cast<int>(tokens.size()) - 8));
+    if (budget < 16) budget = 16;
+
+    llama_batch batch = llama_batch_init(static_cast<int>(tokens.size()) + 4, 0, 1);
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        batch.token[i] = tokens[i];
+        batch.pos[i] = static_cast<llama_pos>(i);
+        batch.n_seq_id[i] = 1;
+        batch.seq_id[i][0] = 0;
+        batch.logits[i] = (i == tokens.size() - 1) ? 1 : 0;
+    }
+    batch.n_tokens = static_cast<int>(tokens.size());
+    if (llama_decode(s->ctx, batch) != 0) {
+        LOGE("prompt decode failed");
+        llama_batch_free(batch);
+        return env->NewStringUTF("");
+    }
+
+    auto sparams = llama_sampler_chain_default_params();
+    sparams.no_perf = true;
+    llama_sampler* smpl = llama_sampler_chain_init(sparams);
+    if (temperature < 0.05f) {
+        llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
+    } else {
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(std::min(1.3f, std::max(0.05f, temperature))));
+        llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    }
+
+    const llama_vocab* vocab = llama_model_get_vocab(s->model);
+    std::string output;
+    int n_cur = static_cast<int>(tokens.size());
+
+    for (int step = 0; step < budget; ++step) {
+        llama_token next = llama_sampler_sample(smpl, s->ctx, -1);
+        if (llama_vocab_is_eog(vocab, next) || next == llama_vocab_eos(vocab)) {
+            break;
+        }
+        std::string piece = common_token_to_piece(s->ctx, next, false);
+        if (piece.find("<|im_") != std::string::npos || piece.find("<|endoftext|>") != std::string::npos) {
+            break;
+        }
+        output += piece;
+
+        // 换行两次后若已很长，或遇到结束停顿标点，适度收尾（怪谈台词要短）
+        if (step > 12 && (output.size() > static_cast<size_t>(maxTokens * 3))) {
+            break;
+        }
+
+        common_batch_clear(batch);
+        common_batch_add(batch, next, n_cur, {0}, true);
+        ++n_cur;
+        if (llama_decode(s->ctx, batch) != 0) {
+            LOGE("decode failed at step %d", step);
+            break;
+        }
+    }
+
+    llama_sampler_free(smpl);
+    llama_batch_free(batch);
+    llama_kv_cache_clear(s->ctx);
+    std::string clean = sanitize_for_jni(output);
+    LOGI("generated chars=%zu", clean.size());
+    return env->NewStringUTF(clean.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_rulebook_game_LlamaJni_nativeFree(JNIEnv*, jclass, jlong ptr) {
+    auto* s = reinterpret_cast<Session*>(ptr);
+    if (s) {
+        if (s->ctx) llama_free(s->ctx);
+        if (s->model) llama_model_free(s->model);
+        delete s;
+    }
+}

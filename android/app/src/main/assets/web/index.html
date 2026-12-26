@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>守则 · 规则怪谈</title>
+  <link rel="stylesheet" href="/static/style.css?v=2" />
+</head>
+<body>
+  <div class="scanlines"></div>
+
+  <!-- 顶部栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-title">守 则</span>
+      <span class="brand-sub">RULEBOOK · 多模型怪谈协议</span>
+    </div>
+    <div class="top-actions">
+      <button id="btnModelPanel" class="btn ghost">本地模型部署 / 状态</button>
+      <button id="btnBackLobby" class="btn ghost hidden">返回大厅</button>
+    </div>
+  </header>
+
+  <!-- 模型部署管理面板（弹窗抽屉） -->
+  <section id="modelDrawer" class="drawer hidden">
+    <div class="drawer-head">
+      <h2>本地 AI 模型矩阵 <small>每个角色可绑定不同本地模型 · 离线自动降级兜底</small></h2>
+      <button id="btnCloseModelDrawer" class="btn ghost">关闭 ✕</button>
+    </div>
+    <div id="engineOverview" class="overview-box">正在检测本地运行环境…</div>
+    <div class="deploy-row">
+      <div class="deploy-card">
+        <h3>方案 A · Ollama 多模型（推荐电脑使用）</h3>
+        <p>自动拉取 Qwen2.5 / Llama3.2 / Gemma2 等不同模型，不同角色调用不同模型。</p>
+        <div class="btn-group">
+          <button class="btn danger sm" data-setup="ollama|quick">一键部署·省内存双模型</button>
+          <button class="btn danger sm" data-setup="ollama|full">部署·全部 5 个模型</button>
+        </div>
+      </div>
+      <div class="deploy-card">
+        <h3>方案 B · llama.cpp 内置引擎（无需装 Ollama）</h3>
+        <p>自动下载 llama-server 与 GGUF 权重，在本地拉起多个独立模型服务端口。</p>
+        <div class="btn-group">
+          <button class="btn danger sm" data-setup="llamacpp|quick">内置引擎·快速双模型</button>
+          <button class="btn ghost sm" data-setup="llamacpp|full">内置引擎·完整多模型</button>
+        </div>
+      </div>
+      <div class="deploy-card">
+        <h3>离线兜底模式</h3>
+        <p>不加载任何大模型，用内置人格逻辑试玩全部玩法。接回模型只需切回 Ollama。</p>
+        <div class="btn-group">
+          <button id="btnOfflineMode" class="btn ghost sm">切为纯离线人格</button>
+          <button id="btnBackOllama" class="btn ghost sm">恢复 Ollama 模型配置</button>
+        </div>
+      </div>
+    </div>
+    <div id="taskLogs" class="task-logs"></div>
+    <h3>角色与模型绑定（可直接改成本地已有的任意模型名）</h3>
+    <div class="bind-bar">
+      <label>Ollama 地址 <input id="ollamaUrlInput" size="26" /></label>
+      <button id="btnSaveModels" class="btn danger sm">保存并生效</button>
+      <span id="saveModelsMsg"></span>
+    </div>
+    <div class="table-wrap">
+      <table class="model-table">
+        <thead><tr><th>游戏角色</th><th>接入方式</th><th>模型名 / GGUF</th><th>接口地址 (base_url)</th><th>实时探测</th></tr></thead>
+        <tbody id="modelTableBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 大厅：规则填写 + 开局 -->
+  <main id="lobbyView" class="lobby">
+    <section class="hero">
+      <div class="hero-tag">第 7 号异常档案 · 玩家自定规则协议</div>
+      <h1 class="glitch">规则由你写下，而「它」混迹其中。</h1>
+      <p class="hero-desc">
+        写下你心中的怪谈规则，或选用内置场景再补上几笔。多条 AI 幸存者——分别由你本地部署的不同大模型扮演——
+        会带着各自的记忆与目的与你一同被困。你可以<strong>探索解谜验证真假规则</strong>，也可以在<strong>幸存者群像</strong>中听他们各执一词、互相指认，
+        最后在<strong>夜间规则审判</strong>中投出那一票：活到天亮，或把「它」永远留在昨夜。
+      </p>
+      <div class="feature-pills">
+        <span>① 怪谈解谜探索</span><span>② 多模型 AI 幸存者群像</span><span>③ 狼人杀式规则审判投票</span><span>④ 真/假规则篡改</span>
+      </div>
+    </section>
+
+    <div class="lobby-grid">
+      <section class="panel">
+        <h2>1. 选择副本场景</h2>
+        <div id="templateCards" class="tpl-grid"></div>
+
+        <h2>2. 填写你的怪谈规则 <span class="hint">（一行一条，可整段粘贴）</span></h2>
+        <textarea id="rulesInput" rows="8" placeholder="例如：&#10;晚上十一点后，有人敲门请数到七再开&#10;穿白大褂的人不会对你笑，笑的那个不是&#10;如果广播叫到你的名字，立刻捂住耳朵"></textarea>
+        <div class="rules-tools">
+          <label class="btn ghost sm">导入 .txt 规则<input type="file" id="fileImport" accept=".txt,.md" class="hidden" /></label>
+          <button id="btnInspire" class="btn ghost sm">✦ 给我几条灵感</button>
+          <button id="btnClearRules" class="btn ghost sm">清空输入框</button>
+          <button id="btnExportRules" class="btn ghost sm">导出规则</button>
+        </div>
+        <label class="radio-line"><input type="radio" name="ruleMode" value="append" checked /> 保留场景基础守则，把我的规则追加进去</label>
+        <label class="radio-line"><input type="radio" name="ruleMode" value="replace" /> 完全使用我写的规则（完全自定义副本）</label>
+      </section>
+
+      <aside class="panel side-cfg">
+        <h2>3. 异常协议参数</h2>
+        <label class="field">规则污染程度
+          <select id="corruptionMode">
+            <option value="mixed">真假混杂（推荐：部分规则是假的）</option>
+            <option value="pure">纯净怪谈（所有规则都是真的）</option>
+          </select>
+        </label>
+        <label class="field">存活夜数
+          <select id="nightsInput">
+            <option value="3">3 夜（紧凑）</option>
+            <option value="4" selected>4 夜（标准）</option>
+            <option value="5">5 夜（漫长绝望）</option>
+          </select>
+        </label>
+        <label class="field">难度
+          <select id="difficulty">
+            <option value="normal">普通（1 个异常潜伏）</option>
+            <option value="hard">高危（2 个异常潜伏）</option>
+          </select>
+        </label>
+        <div class="model-quick-status" id="lobbyModelStatus">模型状态检测中…</div>
+        <button id="btnStartGame" class="btn-start">推 开 那 扇 门</button>
+        <p class="tiny-muted">没有连接本地大模型也能直接玩：系统会为每个角色启用不同的离线人格。有 Ollama 时会自动调用本地真模型。</p>
+      </aside>
+    </div>
+  </main>
+
+  <!-- 游戏主界面 -->
+  <main id="gameView" class="game hidden">
+    <div class="game-banner">
+      <div>
+        <strong id="gTitle"></strong>
+        <span class="badge" id="gTurnBadge"></span>
+        <span class="badge phase" id="gPhaseBadge"></span>
+      </div>
+      <div class="san-wrap" title="理智值 SAN">
+        <span>理智 SAN</span>
+        <div class="san-bar"><div id="sanFill"></div></div>
+        <b id="sanText">90</b>
+      </div>
+    </div>
+    <div id="offlineNotice" class="offline-notice hidden">提示：部分角色当前未连上本地大模型，已由离线人格自动接管，游戏进程不受影响。点右上角「本地模型部署」可接入真模型。</div>
+
+    <div class="game-cols">
+      <!-- 左栏：地图与行动 -->
+      <aside class="col left-col panel">
+        <h3>场景地图 <span class="tiny-muted" id="roomNow"></span></h3>
+        <div id="roomList" class="room-list"></div>
+        <h3>随身物品 <span class="tiny-muted">（点击使用）</span></h3>
+        <div id="inventoryList" class="inv-list"></div>
+        <div id="actionBox" class="action-box">
+          <button id="btnExplore" class="btn danger block">探索当前房间（触发遭遇）</button>
+          <button id="btnSearch" class="btn block">仔细搜查（找线索/道具）</button>
+          <button id="btnEndExplore" class="btn block gold">结束探索 · 进入夜间审判</button>
+        </div>
+        <div class="stat-mini">已收集线索：<b id="cluesNum">0</b> · 潜伏异常：<b id="anoHint">?</b></div>
+      </aside>
+
+      <!-- 中栏：遭遇抉择 + 信息流 + 发言/投票 -->
+      <section class="col center-col">
+        <div id="eventCard" class="event-card hidden">
+          <div class="event-tag">异 常 遭 遇 · 抉 择</div>
+          <h3 id="evTitle"></h3>
+          <p id="evDesc"></p>
+          <div id="evOptions" class="ev-options"></div>
+        </div>
+
+        <div id="votePanel" class="vote-panel hidden">
+          <div class="vote-title">夜间审判投票：你认为谁是「它」？</div>
+          <div id="voteTargets" class="vote-targets"></div>
+        </div>
+
+        <div class="feed-tabs">
+          <button class="tab active" data-filter="all">全部记录</button>
+          <button class="tab" data-filter="story">遭遇探索</button>
+          <button class="tab" data-filter="chat">AI 群像对话</button>
+          <button class="tab" data-filter="vote">审判投票</button>
+        </div>
+        <div id="feed" class="feed"></div>
+
+        <div class="speak-bar">
+          <input id="speakInput" placeholder="对大家说点什么（提醒规则、质疑某人、拉票或自证清白）…" maxlength="240" />
+          <button id="btnSpeak" class="btn danger">发言</button>
+        </div>
+      </section>
+
+      <!-- 右栏：守则墙 + AI 角色 -->
+      <aside class="col right-col">
+        <div class="panel">
+          <h3>墙上守则 <span class="tiny-muted">真/假需靠行动验证</span></h3>
+          <ul id="ruleList" class="rule-list"></ul>
+        </div>
+        <div class="panel">
+          <h3>同困者（AI 模型驱动）</h3>
+          <div id="aiCards" class="ai-cards"></div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 结局弹窗 -->
+    <div id="endModal" class="modal-backdrop hidden">
+      <div class="modal panel">
+        <h2 id="endTitle"></h2>
+        <p id="endText"></p>
+        <h4>本局规则真相揭晓</h4>
+        <ul id="endTruths" class="truth-list"></ul>
+        <p id="endAnomalies" class="ano-reveal"></p>
+        <div class="btn-group">
+          <button id="btnPlayAgain" class="btn danger">再开一局（回到规则编辑）</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/game.js"></script>
+</body>
+</html>
