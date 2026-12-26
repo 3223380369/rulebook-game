@@ -51,7 +51,7 @@ python run_dev.py
   ```
   完成后在 `dist/Rulebook.exe` 得到**单文件 EXE**（CI 发布包内命名为 `诡夜守则.exe`），拷到任何没有 Python 的 Windows 电脑都能双击运行（会自动打开浏览器，并打印手机 APK 用的局域网地址）。
 - **获取方式 B（云端自动构建，无需本机装任何环境）**：
-  把整个项目上传到 GitHub 仓库 → 打开仓库 **Actions** → 选择 **「构建 EXE 与 APK 客户端」** → 点 **Run workflow**。几分钟后在运行结果的 **Artifacts** 下载 `Rulebook-Windows-EXE`（解压即 `诡夜守则.exe`）；如果推送到 `main` 分支，还会自动发布 **Release** 提供 zip 下载。
+  把整个项目上传到 GitHub 仓库 → 打开仓库 **Actions** → 选择 **「构建 EXE 与 APK 客户端」** → 点 **Run workflow**。几分钟后在运行结果的 **Artifacts** 下载 `Rulebook-Windows-EXE`（解压即 `诡夜守则.exe`（Release 中压缩包名为 `Rulebook-Windows.zip`，APK 为 `Rulebook-Android.apk`））；如果推送到 `main` 分支，还会自动发布 **Release** 提供 zip 下载。
 
 > 当前沙箱是 Linux（且为无 GPU 环境），Windows PE 格式的 `.exe` 必须在 Windows 或 Windows CI 下编译；本项目已用同一份 `rulebook.spec` 在 Linux 完成二进制打包与独立运行验收。
 
