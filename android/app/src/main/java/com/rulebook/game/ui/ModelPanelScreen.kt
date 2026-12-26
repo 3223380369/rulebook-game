@@ -15,7 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.rulebook.game.AppColors
+
 import com.rulebook.game.data.AppRepository
 import com.rulebook.game.data.PhoneCatalog
 import com.rulebook.game.engine.Tunables
