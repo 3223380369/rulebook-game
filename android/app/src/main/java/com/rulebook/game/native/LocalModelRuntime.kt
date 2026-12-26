@@ -1,14 +1,15 @@
 package com.rulebook.game.native
 
 import android.util.Log
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
-/** 手机本机 llama.cpp 推理运行时（Kotlin 重写自 LocalModelRuntime.java）：
- *  - 单线程推理队列（llama.cpp 上下文不可并发）
- *  - 模型生命周期：未下载 → 已下载 → 已加载
- *  - tokens/s 速度统计（借鉴 PocketPal benchmarkStore）
- */
+/** 手机本机 llama.cpp 推理运行时（v2.0.1 修复）：
+ *  - 修复①：加载正确的库名 rulebook_llama（CMake 产物 librulebook_llama.so）
+ *  - 修复②：模型路径解析为绝对路径（files/models/<ggufFile>）后再交给 JNI
+ *  - 修复③：会话指针（nativeLoad 返回 jlong）生命周期管理，替代旧的"按路径加载"假设
+ *  - 保留 tokens/s 速度统计（数据来自 C++ nativeLastStats） */
 object LocalModelRuntime {
     private const val TAG = "RulebookLlama"
     private const val N_THREADS = 4
@@ -17,19 +18,34 @@ object LocalModelRuntime {
     @Volatile
     private var backendInited = false
 
+    @Volatile
+    private var modelsDir: File? = null
+
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "llama-infer").apply { priority = Thread.MAX_PRIORITY }
     }
 
-    // 已加载模型缓存: ggufFile -> true
-    private val loadedModels = ConcurrentHashMap<String, Boolean>()
-    private val speedStats = ConcurrentHashMap<String, String>()
+    // ggufFile -> Session 指针（0 = 未加载）
+    private val sessions = ConcurrentHashMap<String, Long>()
+
+    @Volatile
+    private var lastSpeedText: String = ""
+
+    fun setModelsDir(dir: File) {
+        modelsDir = dir
+    }
+
+    /** 把槽位里的 gguf 文件名解析成绝对路径 */
+    private fun resolvePath(ggufName: String): String {
+        val f = File(ggufName)
+        return if (f.isAbsolute) f.absolutePath else (modelsDir?.let { File(it, ggufName) } ?: f).absolutePath
+    }
 
     fun initBackend(): Boolean {
         if (!LlamaJni.ensureLoaded()) return false
         if (!backendInited) {
             try {
-                LlamaJni.nativeBackendInit(N_THREADS)
+                LlamaJni.nativeBackendInit()
                 backendInited = true
             } catch (t: Throwable) {
                 Log.e(TAG, "backend init failed", t)
@@ -39,21 +55,22 @@ object LocalModelRuntime {
         return true
     }
 
-    /** 阻塞式生成（内部经单线程队列串行化；返回 null 表示失败） */
-    fun generateBlocking(ggufFile: String, prompt: String, maxTokens: Int): String? {
+    /** 阻塞式生成（单线程队列串行化；C++ 侧自动应用模型 chat template）。
+     *  @return 生成的正文文本；null 表示引擎/模型不可用 */
+    fun generateBlocking(ggufName: String, sysPrompt: String, userPrompt: String, maxTokens: Int): String? {
         if (!initBackend()) return null
-        val future = executor.submit<String> {
+        val future = executor.submit<String?> {
             LlamaJni.setThreadPriority()
-            val t0 = System.currentTimeMillis()
             try {
-                if (!ensureLoaded(ggufFile)) return@submit null
-                val out = LlamaJni.nativeGenerate(ggufFile, prompt, maxTokens, System.nanoTime())
-                val ms = System.currentTimeMillis() - t0
-                if (ms > 0) {
-                    val tps = out.length.toDouble() / 1.8 / (ms / 1000.0) // 粗略 tokens/s（中文≈1.8字符/token）
-                    speedStats[ggufFile] = "%.1f tokens/s（%d 字符 / %dms）".format(tps, out.length, ms)
+                val ptr = ensureSession(ggufName)
+                if (ptr == 0L) {
+                    Log.e(TAG, "model session unavailable: $ggufName")
+                    return@submit null
                 }
-                out
+                val out = LlamaJni.nativeGenerate(ptr, sysPrompt, userPrompt, maxTokens, 0.85f)
+                updateStats(ptr)
+                val cleaned = out.replace("<|im_end|>", "").replace("<|im_start|>", "").trim()
+                cleaned.ifEmpty { null }
             } catch (t: Throwable) {
                 Log.e(TAG, "generate failed", t)
                 null
@@ -62,30 +79,51 @@ object LocalModelRuntime {
         return try { future.get() } catch (_: Exception) { null }
     }
 
-    private fun ensureLoaded(ggufFile: String): Boolean {
-        if (loadedModels[ggufFile] == true) return true
+    /** 加载（或复用）模型会话；返回指针，0 表示失败 */
+    private fun ensureSession(ggufName: String): Long {
+        sessions[ggufName]?.let { if (it != 0L) return it }
+        val path = resolvePath(ggufName)
+        val f = File(path)
+        if (!f.exists() || f.length() < 1024 * 1024) {
+            Log.e(TAG, "model file missing or too small: $path")
+            return 0L
+        }
         return try {
-            val ok = LlamaJni.nativeLoadModel(ggufFile, N_CTX, N_THREADS)
-            loadedModels[ggufFile] = ok
-            ok
+            val ptr = LlamaJni.nativeLoad(path, N_CTX, N_THREADS)
+            sessions[ggufName] = ptr
+            Log.i(TAG, "model loaded ptr=$ptr: $path")
+            ptr
         } catch (t: Throwable) {
-            Log.e(TAG, "load model failed: $ggufFile", t)
-            false
+            Log.e(TAG, "nativeLoad failed: $path", t)
+            0L
         }
     }
 
-    fun isModelReady(ggufFile: String): Boolean = loadedModels[ggufFile] == true && backendInited
+    private fun updateStats(ptr: Long) {
+        try {
+            val s = LlamaJni.nativeLastStats(ptr)
+            if (s != null && s.size >= 5) {
+                val genTokens = s[2]
+                val decodeMs = s[4]
+                if (decodeMs > 0 && genTokens > 0) {
+                    val tps = genTokens * 1000.0 / decodeMs
+                    lastSpeedText = "%.1f tokens/s（生成 %d tokens / %d ms，prompt %d tokens，KV 命中 %d）"
+                        .format(tps, genTokens, decodeMs, s[1], s[0])
+                }
+            }
+        } catch (_: Throwable) {}
+    }
 
-    fun getLastSpeedText(): String = speedStats.values.lastOrNull() ?: ""
+    fun isModelReady(ggufName: String): Boolean = (sessions[ggufName] ?: 0L) != 0L && backendInited
+
+    fun getLastSpeedText(): String = lastSpeedText
 
     fun onTrimMemory(level: Int) {
         if (level >= 15) { // TRIM_MEMORY_COMPLETE
-            for (f in loadedModels.keys) {
-                try { LlamaJni.nativeFree(f) } catch (_: Throwable) {}
+            for (ptr in sessions.values) {
+                if (ptr != 0L) try { LlamaJni.nativeFree(ptr) } catch (_: Throwable) {}
             }
-            loadedModels.clear()
-            try { LlamaJni.nativeBackendFree() } catch (_: Throwable) {}
-            backendInited = false
+            sessions.clear()
         }
     }
 }

@@ -83,7 +83,7 @@ std::string build_chat_prompt(Session* s, const std::string& sys, const std::str
 }  // namespace
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_rulebook_game_LlamaJni_nativeBackendInit(JNIEnv*, jclass) {
+Java_com_rulebook_game_native_LlamaJni_nativeBackendInit(JNIEnv*, jclass) {
     static std::atomic<bool> inited{false};
     bool expected = false;
     if (inited.compare_exchange_strong(expected, true)) {
@@ -92,7 +92,7 @@ Java_com_rulebook_game_LlamaJni_nativeBackendInit(JNIEnv*, jclass) {
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_rulebook_game_LlamaJni_nativeLoad(JNIEnv* env, jclass, jstring modelPath, jint nCtx, jint nThreads) {
+Java_com_rulebook_game_native_LlamaJni_nativeLoad(JNIEnv* env, jclass, jstring modelPath, jint nCtx, jint nThreads) {
     const char* path = env->GetStringUTFChars(modelPath, nullptr);
     LOGI("loading model: %s", path);
     llama_model_params mp = llama_model_default_params();
@@ -150,7 +150,7 @@ Java_com_rulebook_game_LlamaJni_nativeLoad(JNIEnv* env, jclass, jstring modelPat
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_rulebook_game_LlamaJni_nativeGenerate(
+Java_com_rulebook_game_native_LlamaJni_nativeGenerate(
         JNIEnv* env, jclass, jlong ptr, jstring sysPrompt, jstring userPrompt,
         jint maxTokens, jfloat temperature) {
     auto* s = reinterpret_cast<Session*>(ptr);
@@ -311,7 +311,7 @@ Java_com_rulebook_game_LlamaJni_nativeGenerate(
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_com_rulebook_game_LlamaJni_nativeLastStats(JNIEnv* env, jclass, jlong ptr) {
+Java_com_rulebook_game_native_LlamaJni_nativeLastStats(JNIEnv* env, jclass, jlong ptr) {
     jlong arr[5] = {0, 0, 0, 0, 0};
     auto* s = reinterpret_cast<Session*>(ptr);
     if (s) {
@@ -324,13 +324,13 @@ Java_com_rulebook_game_LlamaJni_nativeLastStats(JNIEnv* env, jclass, jlong ptr) 
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_rulebook_game_LlamaJni_nativeCancel(JNIEnv*, jclass, jlong ptr) {
+Java_com_rulebook_game_native_LlamaJni_nativeCancel(JNIEnv*, jclass, jlong ptr) {
     auto* s = reinterpret_cast<Session*>(ptr);
     if (s) s->cancel.store(true);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_rulebook_game_LlamaJni_nativeFree(JNIEnv*, jclass, jlong ptr) {
+Java_com_rulebook_game_native_LlamaJni_nativeFree(JNIEnv*, jclass, jlong ptr) {
     auto* s = reinterpret_cast<Session*>(ptr);
     if (s) {
         s->cancel.store(true);

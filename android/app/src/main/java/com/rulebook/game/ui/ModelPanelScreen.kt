@@ -33,6 +33,7 @@ fun ModelPanelScreen(onClose: () -> Unit) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
+        overview = repo.engineOverview() // v2.0.1：进入面板即刷新（导入/下载后立即可见）
         val probes = repo.probeAll()
         probesText = probes.entries.joinToString("\n") { (slot, r) ->
             val name = mapOf("host" to "主持人", "survivor_1" to "林晚", "survivor_2" to "陈默",
@@ -148,7 +149,7 @@ fun ModelPanelScreen(onClose: () -> Unit) {
             "survivor_3" to "老周", "survivor_4" to "苏叶", "survivor_5" to "阿凯")
         val allGguf = repo.allGgufNames()
         repo.config.slots.forEach { (slot, sc) ->
-            var expanded by remember(slot) { mutableStateOf(false) }
+            var expanded by remember(slot) { mutableStateOf(true) } // v2.0.1：默认展开，导入的模型直接可见可选
             Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)
                 .background(AppColors.panel, RoundedCornerShape(6.dp)).padding(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

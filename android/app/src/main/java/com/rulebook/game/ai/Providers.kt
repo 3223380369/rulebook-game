@@ -2,14 +2,14 @@ package com.rulebook.game.ai
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
-/** 统一推理引擎抽象（借鉴 PocketPal completionEngines 设计）：
- *  - android_local: llama.cpp JNI（进程内原生推理）
- *  - openai:        OpenAI 兼容 HTTP API（MobiInfer / PocketPal / llama-server / Ollama）
- *  - mock:          离线人格（由 MockBrain 兜底，不经过本类）
- */
+/** LLM 接入层（借鉴 PocketPal src/api/openai.ts 的会话封装）：
+ *  统一 OpenAI Chat Completions 兼容协议，覆盖 ①内置 llama.cpp JNI ②MobiInfer/PocketPal 本机 API ③ollama ④远程 API。 */
 class LlmException(message: String) : Exception(message)
 
 data class ChatMessage(val role: String, val content: String)
@@ -27,7 +27,7 @@ data class ProbeResult(val status: String, val detail: String)
 object Providers {
     private const val TIMEOUT_MS = 120_000
 
-    /** 单轮对话补全：本地走 JNI，远程走 OpenAI 兼容 /chat/completions。返回 (文本, 模型标签)。 */
+    /** 单轮对话补全（非流式，游戏对话均为短文本）。返回 (文本, 模型标签)。 */
     fun chatOnce(slot: SlotConfig, messages: List<ChatMessage>, global: JSONObject?): Pair<String, String> {
         return when (slot.provider) {
             "android_local" -> chatLocal(slot, messages, global)
@@ -36,23 +36,14 @@ object Providers {
         }
     }
 
-    /** llama.cpp 原生推理：把 system+user 拼成 Qwen 风格 chat 模板喂给 JNI 后端 */
+    /** llama.cpp 原生推理：system/user 分开传给 C++，由 C++ 侧按模型自带 chat template 组装提示词 */
     private fun chatLocal(slot: SlotConfig, messages: List<ChatMessage>, global: JSONObject?): Pair<String, String> {
-        val sb = StringBuilder()
-        for (m in messages) {
-            when (m.role) {
-                "system" -> sb.append("<|im_start|>system\n").append(m.content).append("<|im_end|>\n")
-                "user" -> sb.append("<|im_start|>user\n").append(m.content).append("<|im_end|>\n")
-                "assistant" -> sb.append("<|im_start|>assistant\n").append(m.content).append("<|im_end|>\n")
-            }
-        }
-        sb.append("<|im_start|>assistant\n")
-        val prompt = sb.toString()
+        val sys = messages.firstOrNull { it.role == "system" }?.content ?: ""
+        val user = messages.lastOrNull { it.role == "user" }?.content ?: ""
         val maxTokens = global?.optInt("llama_max_tokens", 260) ?: 260
         val text = com.rulebook.game.native.LocalModelRuntime
-            .generateBlocking(slot.ggufFile, prompt, maxTokens)
+            .generateBlocking(slot.ggufFile, sys, user, maxTokens)
             ?: throw LlmException("本机 llama.cpp 引擎返回空结果（模型未加载或内存不足）")
-        // 清理可能出现的模板残片
         val cleaned = text.replace("<|im_end|>", "").replace("<|im_start|>", "").trim()
         if (cleaned.isEmpty()) throw LlmException("模型返回了空内容")
         return cleaned to (slot.model.ifEmpty { slot.ggufFile })
@@ -69,7 +60,7 @@ object Providers {
             val arr = JSONArray()
             for (m in messages) {
                 if (m.role == "system") {
-                    // 小模型思考链截断规避：关闭 reasoning（部分引擎支持）
+                    // 小模型思考链截断规避：要求直接给结论
                     arr.put(JSONObject().put("role", "system").put("content", m.content + "\n（直接给结论，不要输出思考过程）"))
                 } else {
                     arr.put(JSONObject().put("role", m.role).put("content", m.content))
@@ -82,7 +73,8 @@ object Providers {
         if (slot.apiKey.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer ${slot.apiKey}")
         conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
-        val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)?.readBytes()?.toString(Charsets.UTF_8) ?: ""
+        val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
         if (code !in 200..299) throw LlmException("HTTP $code: ${resp.take(160)}")
         val obj = JSONObject(resp)
         val content = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")
@@ -90,7 +82,7 @@ object Providers {
         return content.trim() to (obj.optString("model", slot.model))
     }
 
-    /** 探测槽位健康度 */
+    /** 探测槽位健康度（借鉴 PocketPal servers/detect.ts） */
     fun probe(slot: SlotConfig): ProbeResult {
         return try {
             when (slot.provider) {
@@ -114,6 +106,35 @@ object Providers {
             ProbeResult("offline", "连接失败：${e.message?.take(80) ?: e.javaClass.simpleName}")
         }
     }
+
+    /** HuggingFace GGUF 搜索（借鉴 PocketPal src/api/hf.ts；走 hf-mirror 兜底） */
+    fun searchHfModels(query: String, limit: Int = 20): List<HfModel> {
+        val q = URLEncoder.encode(query, "UTF-8")
+        val endpoints = listOf(
+            "https://huggingface.co/api/models?search=$q&filter=gguf&limit=$limit&sort=downloads&direction=-1",
+            "https://hf-mirror.com/api/models?search=$q&filter=gguf&limit=$limit&sort=downloads&direction=-1",
+        )
+        for (ep in endpoints) {
+            try {
+                val conn = URL(ep).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 15000
+                conn.setRequestProperty("User-Agent", "RulebookGame/2.0")
+                val text = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                conn.disconnect()
+                val arr = JSONArray(text)
+                val out = mutableListOf<HfModel>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    out.add(HfModel(o.optString("id"), o.optInt("downloads", 0)))
+                }
+                return out
+            } catch (_: Exception) { /* 换线路 */ }
+        }
+        return emptyList()
+    }
+
+    data class HfModel(val id: String, val downloads: Int)
 
     private fun openHttp(url: String, method: String): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
