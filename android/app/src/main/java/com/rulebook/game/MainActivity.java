@@ -3,7 +3,10 @@ package com.rulebook.game;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ComponentCallbacks2;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.net.Uri;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -58,6 +61,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private Typeface uiTypeface;
     private volatile boolean localServerReady = false;
+    private volatile boolean webAvailable = false; // v1.4：WebView 初始化是否成功
     private final AtomicBoolean startingLocal = new AtomicBoolean(false);
     private long lastBack = 0;
     private TextToSpeech tts;
@@ -67,30 +71,35 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashGuard.install(this); // v1.4：全局崩溃日志，闪退后面板可一键查看原因
         prefs = getSharedPreferences("rulebook", MODE_PRIVATE);
 
-        // 预置字体与网页资源到内部存储，彻底绕开用户系统的「拼音注音字体」
+        // 预置网页资源到内部存储；v1.4 起界面字体跟随手机系统字体，不再强制使用打包字体
         try {
             prepareLocalAssets();
-            File fontFile = new File(new File(getFilesDir(), "www/fonts"), "ui.ttf");
-            if (fontFile.exists()) uiTypeface = Typeface.createFromFile(fontFile);
         } catch (Throwable ignored) {}
-        if (uiTypeface == null) uiTypeface = Typeface.DEFAULT;
+        uiTypeface = Typeface.DEFAULT; // 直接使用手机系统字体
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#0d0b0e"));
 
-        webView = new WebView(this);
-        WebSettings ws = webView.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(true);
-        ws.setAllowFileAccess(true);
-        ws.setLoadWithOverviewMode(true);
-        ws.setUseWideViewPort(true);
-        ws.setBuiltInZoomControls(false);
-        webView.setWebViewClient(new WebViewClient());
-        webView.setWebChromeClient(new WebChromeClient());
-        ws.setMediaPlaybackRequiresUserGesture(false);
+        // v1.4 WebView 防御：少数设备 WebView Provider 缺失/损坏时给出明确提示，避免点开直接闪退
+        try {
+            webView = new WebView(this);
+            WebSettings ws = webView.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setAllowFileAccess(true);
+            ws.setLoadWithOverviewMode(true);
+            ws.setUseWideViewPort(true);
+            ws.setBuiltInZoomControls(false);
+            webView.setWebViewClient(new WebViewClient());
+            webView.setWebChromeClient(new WebChromeClient());
+            ws.setMediaPlaybackRequiresUserGesture(false);
+            webAvailable = true;
+        } catch (Throwable t) {
+            webAvailable = false;
+        }
         try {
             tts = new TextToSpeech(getApplicationContext(), status -> {
                 if (status == TextToSpeech.SUCCESS && tts != null) {
@@ -102,8 +111,10 @@ public class MainActivity extends Activity {
             });
             webView.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
         } catch (Throwable ignored) {}
-        root.addView(webView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (webAvailable) {
+            root.addView(webView, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
 
         // ---------- 启动选择面板 ----------
         configPanel = new LinearLayout(this);
@@ -151,6 +162,29 @@ public class MainActivity extends Activity {
         statusText.setTextIsSelectable(true);
         statusText.setPadding(0, dp(14), 0, 0);
         configPanel.addView(statusText);
+
+        // v1.4 新增：从手机存储导入任意 GGUF 模型（下载目录之外的模型也能给角色绑定）
+        Button btnImport = makeButton("从手机存储导入 GGUF 模型文件（可选）", "#2c3d54");
+        btnImport.setOnClickListener(v -> importGguf());
+        configPanel.addView(btnImport, fullLp());
+
+        // v1.4 新增：上次闪退崩溃日志入口（一键复制，方便反馈修复）
+        String lastCrash = CrashGuard.last(this);
+        if (lastCrash != null) {
+            TextView crashInfo = makeText("⚠ 检测到上次运行闪退崩溃，点此复制崩溃日志反馈修复", 12, "#ef9d7d", Gravity.LEFT);
+            crashInfo.setPadding(0, dp(10), 0, 0);
+            crashInfo.setOnClickListener(v -> {
+                try {
+                    Object svc = getSystemService(CLIPBOARD_SERVICE);
+                    if (svc instanceof android.content.ClipboardManager) {
+                        ((android.content.ClipboardManager) svc).setPrimaryClip(
+                                android.content.ClipData.newPlainText("rulebook_crash", lastCrash));
+                        showToast("崩溃日志已复制，可粘贴发给开发者");
+                    }
+                } catch (Throwable ignored) {}
+            });
+            configPanel.addView(crashInfo);
+        }
 
         btnLocal.setOnClickListener(v -> startLocalMode());
         btnPc.setOnClickListener(v -> connectPc());
@@ -229,14 +263,14 @@ public class MainActivity extends Activity {
     private void prepareLocalAssets() throws Exception {
         File filesDir = getFilesDir();
         File wwwDir = new File(filesDir, "www");
-        File fontDir = new File(wwwDir, "fonts");
-        if (!fontDir.exists()) fontDir.mkdirs();
+        if (!wwwDir.exists()) wwwDir.mkdirs();
         copyAsset("web/index.html", new File(wwwDir, "index.html"));
         copyAsset("web/style.css", new File(wwwDir, "style.css"));
         copyAsset("web/game.js", new File(wwwDir, "game.js"));
         copyAsset("web/favicon.png", new File(wwwDir, "favicon.png"));
         copyAsset("web/favicon.ico", new File(wwwDir, "favicon.ico"));
-        copyAsset("web/fonts/ui.ttf", new File(fontDir, "ui.ttf"));
+        // v1.4：不再复制打包字体 ui.ttf（界面跟随手机系统字体），并清理旧版残留
+        new File(wwwDir, "fonts/ui.ttf").delete();
         copyAsset("models_config.json", new File(filesDir, "default_models_config.json"));
 
         File modelDir = new File(filesDir, "models");
@@ -275,6 +309,10 @@ public class MainActivity extends Activity {
     }
 
     private void startLocalMode() {
+        if (!webAvailable) {
+            showToast("本机缺少可用的 WebView 组件，请到应用商店更新「Android System WebView」后重试");
+            return;
+        }
         if (localServerReady && isLocalPortAlive()) {
             configPanel.setVisibility(View.GONE);
             webView.loadUrl("http://127.0.0.1:" + LOCAL_PORT + "/");
@@ -340,11 +378,92 @@ public class MainActivity extends Activity {
         }
         if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
         if (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        if (!webAvailable) {
+            showToast("本机缺少可用的 WebView 组件，请到应用商店更新「Android System WebView」后重试");
+            return;
+        }
         prefs.edit().putString("server_url", u).apply();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) imm.hideSoftInputFromWindow(urlInput.getWindowToken(), 0);
         configPanel.setVisibility(View.GONE);
         webView.loadUrl(u + "/");
+    }
+
+    /** v1.4 新增：通过系统文件选择器（SAF）导入手机存储中的任意 GGUF 到应用模型目录，
+     *  导入后即可在「本地模型部署」面板为任意角色绑定该模型（无需下载内置目录里的模型）。 */
+    private static final int REQ_IMPORT_GGUF = 4201;
+
+    private void importGguf() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_IMPORT_GGUF);
+        } catch (Throwable e) {
+            showToast("当前系统不支持文件选择器：" + e.getMessage());
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_IMPORT_GGUF || resultCode != RESULT_OK
+                || data == null || data.getData() == null) return;
+        final Uri uri = data.getData();
+        setStatus("正在导入 GGUF 模型…", "#c5ab77");
+        new Thread(() -> {
+            try {
+                String name = queryFileName(uri);
+                if (name == null || name.isEmpty()) {
+                    name = "imported_" + System.currentTimeMillis() + ".gguf";
+                }
+                if (!name.toLowerCase(Locale.US).endsWith(".gguf")) name = name + ".gguf";
+                File dest = new File(new File(getFilesDir(), "models"), name);
+                long total = 0;
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                     OutputStream out = new FileOutputStream(dest)) {
+                    byte[] head = new byte[4];
+                    int hn = in.read(head);
+                    if (hn < 4 || head[0] != 'G' || head[1] != 'G' || head[2] != 'U' || head[3] != 'F') {
+                        throw new IllegalArgumentException("所选文件不是有效的 GGUF 模型文件（缺少 GGUF 文件头）");
+                    }
+                    out.write(head, 0, hn);
+                    total += hn;
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        total += n;
+                    }
+                }
+                if (total < 1024 * 1024) {
+                    dest.delete();
+                    throw new IllegalArgumentException("文件太小，不像是完整模型，请选择完整的 GGUF 文件");
+                }
+                String ok = String.format(Locale.US,
+                        "已导入模型：%s（%dMB）。到「本地模型部署」面板为角色绑定即可使用",
+                        name, total / (1024 * 1024));
+                setStatus(ok, "#9ecfa9");
+                runOnUiThread(() -> showToast(ok));
+            } catch (Throwable e) {
+                String msg = "导入失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());
+                setStatus(msg, "#ef7d7d");
+                runOnUiThread(() -> showToast(msg));
+            }
+        }, "rulebook-import").start();
+    }
+
+    private String queryFileName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String s = c.getString(idx);
+                    if (s != null && !s.trim().isEmpty()) return s.trim();
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
     }
 
     private int dp(int v) {

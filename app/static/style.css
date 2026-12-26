@@ -1,10 +1,5 @@
-@font-face {
-  font-family: "RulebookCJK";
-  src: url("/static/fonts/ui.ttf") format("truetype");
-  font-weight: normal;
-  font-style: normal;
-  font-display: swap;
-}
+/* 字体策略（v1.4）：不再强制使用内置打包字体，改为跟随用户系统字体。
+   Windows/macOS 上自动落到微软雅黑/苹方，安卓/鸿蒙跟随系统字体。 */
 :root {
   --bg: #0d0b0e;
   --panel: rgba(24, 20, 27, 0.92);
@@ -20,7 +15,9 @@
 * { box-sizing: border-box; }
 html, body {
   margin: 0; padding: 0; background: var(--bg); color: var(--text);
-  font-family: "RulebookCJK", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
+  font-family: system-ui, -apple-system, "HarmonyOS Sans SC", "HarmonyOS Sans",
+    "MiSans", "OPPO Sans", "vivo Sans", "Honor Sans", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
   font-size: 14px; line-height: 1.65;
 }
 body {
