@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
     private Typeface uiTypeface;
     private volatile boolean localServerReady = false;
     private volatile boolean webAvailable = false; // v1.4：WebView 初始化是否成功
+    private Button btnLocal; // v1.6：启动期间禁用，防止"连点无响应"误判
     private final AtomicBoolean startingLocal = new AtomicBoolean(false);
     private long lastBack = 0;
     private TextToSpeech tts;
@@ -123,6 +124,8 @@ public class MainActivity extends Activity {
         configPanel.setPadding(pad, dp(36), pad, pad);
         configPanel.setBackgroundColor(Color.parseColor("#111014"));
         ScrollView sv = new ScrollView(this);
+        // v1.6 修复「两个界面重叠」：ScrollView 满屏不透明背景，杜绝底层 WebView 从面板下方透出
+        sv.setBackgroundColor(Color.parseColor("#111014"));
         sv.addView(configPanel);
 
         TextView title = makeText("诡夜守则", 34, "#c93b3b", Gravity.CENTER);
@@ -134,7 +137,7 @@ public class MainActivity extends Activity {
         sub.setPadding(0, dp(12), 0, dp(20));
         configPanel.addView(sub);
 
-        Button btnLocal = makeButton("手机本机离线玩（内置 llama.cpp 模型引擎）", "#8f2424");
+        btnLocal = makeButton("手机本机离线玩（内置 llama.cpp 模型引擎）", "#8f2424");
         configPanel.addView(btnLocal, fullLp());
 
         TextView hintLocal = makeText("无需电脑、无需联网也能玩（默认离线人格开局；进入游戏后点右上角「本地模型部署」可一键下载 Qwen 小模型装进手机本地推理）。", 12, "#8f8494", Gravity.LEFT);
@@ -331,6 +334,7 @@ public class MainActivity extends Activity {
         }
         if (localServerReady && isLocalPortAlive()) {
             configPanel.setVisibility(View.GONE);
+            if (webAvailable) webView.setVisibility(View.VISIBLE);
             webView.loadUrl("http://127.0.0.1:" + LOCAL_PORT + "/");
             return;
         }
@@ -338,7 +342,8 @@ public class MainActivity extends Activity {
             showToast("本地引擎正在启动中，请稍候…");
             return;
         }
-        setStatus("正在启动手机本机游戏引擎…", "#9ecfa9");
+        btnLocal.setEnabled(false); // 启动期间禁用按钮，明确告知而非"点了没反应"
+        setStatus("正在启动手机本机游戏引擎…（首次启动约 10~30 秒，请耐心等待）", "#9ecfa9");
         new Thread(() -> {
             try {
                 prepareLocalAssets();
@@ -374,14 +379,19 @@ public class MainActivity extends Activity {
                 localServerReady = true;
                 new Handler(Looper.getMainLooper()).postDelayed(() -> {
                     startingLocal.set(false);
+                    btnLocal.setEnabled(true);
                     configPanel.setVisibility(View.GONE);
+                    if (webAvailable) webView.setVisibility(View.VISIBLE);
                     webView.loadUrl("http://127.0.0.1:" + port + "/");
                 }, 500);
             } catch (Throwable e) {
                 startingLocal.set(false);
                 String msg = "本地引擎启动失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());
                 setStatus(msg, "#ef7d7d");
-                new Handler(Looper.getMainLooper()).post(() -> showToast(msg));
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    if (btnLocal != null) btnLocal.setEnabled(true);
+                    showToast(msg);
+                });
             }
         }, "rulebook-bootstrap").start();
     }
@@ -402,6 +412,7 @@ public class MainActivity extends Activity {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) imm.hideSoftInputFromWindow(urlInput.getWindowToken(), 0);
         configPanel.setVisibility(View.GONE);
+        if (webAvailable) webView.setVisibility(View.VISIBLE);
         webView.loadUrl(u + "/");
     }
 
@@ -490,8 +501,12 @@ public class MainActivity extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (configPanel.getVisibility() != View.VISIBLE) {
+                // v1.6 修复「返回卡成两个界面重叠 + 无法点击/滑动」：
+                // 返回面板时隐藏 WebView（旧逻辑只 stopLoading，网页仍留在原地被透出，
+                // 且全屏 ScrollView 拦截所有触摸，导致网页区域点不动、滑不动）
+                if (webAvailable) webView.setVisibility(View.GONE);
                 configPanel.setVisibility(View.VISIBLE);
-                if (webView.canGoBack()) webView.stopLoading();
+                if (btnLocal != null) btnLocal.setEnabled(true);
                 lastBack = System.currentTimeMillis();
                 showToast("已返回模式选择面板；再按一次退出诡夜守则");
                 return true;
