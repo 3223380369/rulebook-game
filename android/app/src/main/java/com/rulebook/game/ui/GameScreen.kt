@@ -16,7 +16,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.rulebook.game.AppColors
 import com.rulebook.game.data.AppRepository
 import com.rulebook.game.engine.LogEntry
 import com.rulebook.game.engine.PublicState
@@ -196,7 +195,7 @@ fun GameScreen(
                     Spacer(Modifier.height(4.dp))
                     OutlinedButton(onClick = { onAction("end_explore", emptyMap()) }, enabled = state.can["end_explore"] == true && !busy,
                         modifier = Modifier.fillMaxWidth().height(44.dp),
-                        colors = OutlinedButtonDefaults.outlinedButtonColors(contentColor = AppColors.gold)) {
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AppColors.gold)) {
                         Text("结束探索 · 进入夜间审判", fontSize = 13.sp)
                     }
                     Spacer(Modifier.height(10.dp))

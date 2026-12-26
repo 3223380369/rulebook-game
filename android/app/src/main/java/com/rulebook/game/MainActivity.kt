@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
@@ -57,7 +58,7 @@ class MainActivity : ComponentActivity() {
                         contentResolver.openInputStream(uri)?.use { ins ->
                             tmp.outputStream().use { ins.copyTo(it) }
                         } ?: throw IllegalStateException("无法读取所选文件")
-                        val head = tmp.inputStream().use { it.read(ByteArray(4)) }
+                        val head = tmp.inputStream().use { it.readNBytes(4) }
                         if (!(head[0] == 'G'.code.toByte() && head[1] == 'G'.code.toByte() &&
                                 head[2] == 'U'.code.toByte() && head[3] == 'F'.code.toByte())) {
                             tmp.delete()
