@@ -1,5 +1,7 @@
 package com.rulebook.game.ai
 
+import com.rulebook.game.llm.Providers
+import com.rulebook.game.llm.ChatMessage
 import com.rulebook.game.data.AppRepository
 import com.rulebook.game.engine.Action
 import com.rulebook.game.engine.GameException
@@ -20,7 +22,7 @@ class AutoPilot(
     private val repo: AppRepository,
     private val gameId: String,
     private val speedMs: Long = 1200,
-    private val decisionSlotIn: String = "",           // v2.0.6：显式传入优先，否则读全局 autoDecisionSlot
+    private val explicitDecisionSlot: String = "",  // v2.3.2 重命名：显式传入优先，否则读全局 autoDecisionSlot
     private val onTick: (PublicState) -> Unit,
     private val onError: (String) -> Unit,
 ) {
@@ -36,7 +38,7 @@ class AutoPilot(
         if (running) return
         running = true
         paused = false
-        decisionSlot = decisionSlotIn.ifEmpty { repo.config.autoDecisionSlot }
+        decisionSlot = explicitDecisionSlot.ifEmpty { repo.config.autoDecisionSlot }
         // v2.0.11：观战 = 上帝视角（全知异常者与规则真伪）
         try {
             repo.game(gameId)?.godView = true

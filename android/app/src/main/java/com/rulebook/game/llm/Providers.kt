@@ -1,4 +1,4 @@
-package com.rulebook.game.ai
+package com.rulebook.game.llm
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -14,6 +14,11 @@ class LlmException(message: String) : Exception(message)
 
 data class ChatMessage(val role: String, val content: String)
 
+
+
+data class ProbeResult(val status: String, val detail: String)
+
+/** v2.3.5：SlotConfig 实体随 LLM 域迁入 llm 包（原 ai.SlotConfig） */
 data class SlotConfig(
     val provider: String = "mock",           // android_local | openai | mock
     val model: String = "",
@@ -21,8 +26,6 @@ data class SlotConfig(
     val baseUrl: String = "",                // openai 模式
     val apiKey: String = "",
 )
-
-data class ProbeResult(val status: String, val detail: String)
 
 object Providers {
 

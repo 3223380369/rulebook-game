@@ -1,6 +1,6 @@
 package com.rulebook.game.data
 
-import com.rulebook.game.ai.SlotConfig
+import com.rulebook.game.llm.SlotConfig
 import com.rulebook.game.engine.Tunables
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

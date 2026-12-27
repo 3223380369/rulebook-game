@@ -1,5 +1,9 @@
 package com.rulebook.game.ai
 
+import com.rulebook.game.llm.LlmException
+import com.rulebook.game.llm.Providers
+import com.rulebook.game.llm.SlotConfig
+import com.rulebook.game.llm.ChatMessage
 import com.rulebook.game.engine.Action
 import kotlin.math.max
 import kotlinx.coroutines.async

@@ -1,5 +1,7 @@
 package com.rulebook.game.ai
 
+import com.rulebook.game.llm.Providers
+import com.rulebook.game.llm.ChatMessage
 import com.rulebook.game.data.AppRepository
 import com.rulebook.game.engine.Scenario
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +28,7 @@ object Scriptwriter {
 {"name":"场景名","tagline":"一句话","background":"120字内背景","rooms":[{"id":"pinyin_id","name":"房间名","desc":"20字内描述"}（5-6个）],"rules":["规则1","规则2",...],"escape_hint":"逃生漏洞的完整描述（只在游戏结束揭晓）","items":["物品1","物品2",...]}"""
 
     /** v2.2.1 角色支线：为异常者生成一句 GM 私密策略指令（模型可用走模型，离线返回 null 用默认密令） */
-    suspend fun gmDirectiveFor(slots: Map<String, com.rulebook.game.ai.SlotConfig>, anomalyName: String, personaShort: String, seed: Long): String? {
+    suspend fun gmDirectiveFor(slots: Map<String, com.rulebook.game.llm.SlotConfig>, anomalyName: String, personaShort: String, seed: Long): String? {
         val slot = slots[SLOT] ?: return null
         if (slot.provider == "mock") return null
         return try {

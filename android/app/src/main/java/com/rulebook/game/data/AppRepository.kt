@@ -2,8 +2,8 @@ package com.rulebook.game.data
 
 import android.content.Context
 import com.rulebook.game.ai.Director
-import com.rulebook.game.ai.ProbeResult
-import com.rulebook.game.ai.SlotConfig
+import com.rulebook.game.llm.ProbeResult
+import com.rulebook.game.llm.SlotConfig
 import com.rulebook.game.engine.GameEngine
 import com.rulebook.game.engine.PublicState
 import kotlinx.coroutines.Dispatchers
@@ -179,7 +179,7 @@ class AppRepository private constructor(context: Context) {
 
     suspend fun probeAll(): Map<String, ProbeResult> = coroutineScope {
         config.slots.map { (slot, sc) ->
-            async(Dispatchers.IO) { slot to com.rulebook.game.ai.Providers.probe(sc) }
+            async(Dispatchers.IO) { slot to com.rulebook.game.llm.Providers.probe(sc) }
         }.awaitAll().toMap()
     }
 
