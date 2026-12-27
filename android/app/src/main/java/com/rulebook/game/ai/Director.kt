@@ -1,6 +1,7 @@
 package com.rulebook.game.ai
 
 import com.rulebook.game.engine.Action
+import kotlin.math.max
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +45,7 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
                 val persona = Prompts.SURVIVOR_PERSONAS[p.slot] ?: "幸存者"
                 val task = Prompts.NORMAL_TASK_TEMPLATE
                     .replace("{belief_rules}", beliefText(rules, p.beliefs))
-                    .replace("{recent_logs}", context.recentLogs.takeLast(8).joinToString("\n"))
+                    .replace("{recent_logs}", clampList(context.recentLogs, ctxBudget() / 2).takeLast(8).joinToString("\n"))
                     .replace("{memory}", p.memory.takeLast(5).joinToString("\n").ifEmpty { "（你还没记住什么具体的事）" })
                     .replace("{past}", p.pastSpeeches.takeLast(3).joinToString("；").ifEmpty { "（你还没开过口）" })
                 var extra = ""
@@ -137,6 +138,26 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
         return txt.take(200).ifEmpty { null }
     }
 
+    /** v2.2.2 上下文预算器：按 llamaCtxSize 计算单段可用字符预算（中文≈1.8字符/token，
+     *  安全系数 0.55 覆盖系统提示与输出余量）。超限从尾部裁剪。 */
+    private fun ctxBudget(): Int =
+        max(600, (com.rulebook.game.engine.Tunables.llamaCtxSize * 1.8 * 0.55).toInt())
+
+    private fun clamp(text: String, chars: Int): String =
+        if (text.length <= chars) text else text.take(chars) + "…"
+
+    private fun clampList(list: List<String>, budget: Int): List<String> {
+        val out = mutableListOf<String>()
+        var used = 0
+        for (item in list.asReversed()) { // 从最新往回拿
+            val piece = item.take(budget / 4)
+            if (used + piece.length > budget && out.isNotEmpty()) break
+            out.add(0, piece)
+            used += piece.length
+        }
+        return out
+    }
+
     /** v2.1 跳1：GM 生成开放式局面 */
     suspend fun gmScene(sceneFrame: String, room: String, people: String, verified: String, recent: List<String>): String? {
         val slot = slots()["scriptwriter"] ?: return null
@@ -144,7 +165,9 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
         val task = Prompts.GM_SCENE_TEMPLATE
             .replace("{scene}", sceneFrame).replace("{room}", room)
             .replace("{people}", people).replace("{verified}", verified).replace("{recent}", recent.takeLast(4).joinToString("；"))
-        val txt = gen("scriptwriter", listOf(ChatMessage("system", Scriptwriter.GM_PROMPT.take(200)), ChatMessage("user", task)))
+        val b = ctxBudget()
+        val txt = gen("scriptwriter", listOf(ChatMessage("system", Scriptwriter.GM_PROMPT.take(200)),
+            ChatMessage("user", clamp(task, b))))
         return txt.take(200).ifEmpty { null }
     }
 
@@ -156,7 +179,8 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
             .replace("{persona}", p.persona.split("。")[0])
             .replace("{scene}", scene.take(150))
             .replace("{memory}", p.memory.takeLast(4).joinToString("；").ifEmpty { "（暂无）" })
-        val txt = gen(p.slot, listOf(ChatMessage("system", task), ChatMessage("user", "轮到你行动了：")))
+        val txt = gen(p.slot, listOf(ChatMessage("system", clamp(task, ctxBudget())),
+            ChatMessage("user", "轮到你行动了：")))
         return txt.take(60).ifEmpty { "" }
     }
 
@@ -197,7 +221,8 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
         val sys = "你是规则怪谈的幕后执笔人。根据局面与在场者的行动，写 120 字内的结算叙事（谁做了什么、发生了什么、谁受惊/得利）。" +
             "同时给出 SAN 变化。只输出 JSON：" +
             "格式示例：{'narration':'结算正文...','deltas':[{'id':'me 或 P1..P5','delta':-12到10}],'reveal_num':规则编号或null}"
-        val user = "局面：$scene\n在场者行动：\n" + actions.joinToString("\n") { "${it.first}: ${it.second.take(60)}" }
+        val actLines = clampList(actions.map { "${it.first}: ${it.second.take(60)}" }, ctxBudget())
+        val user = clamp("局面：$scene\n在场者行动：\n" + actLines.joinToString("\n"), ctxBudget())
         val txt = gen("scriptwriter", listOf(ChatMessage("system", sys), ChatMessage("user", user)))
         val obj = Regex("\\{.*\\}", RegexOption.DOT_MATCHES_ALL).find(txt)?.let { org.json.JSONObject(it.value) } ?: return null
         val narration = obj.optString("narration")
