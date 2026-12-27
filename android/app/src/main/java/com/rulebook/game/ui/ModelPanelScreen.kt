@@ -1,5 +1,6 @@
 package com.rulebook.game.ui
 
+import com.rulebook.game.llm.SlotConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -225,7 +226,7 @@ private fun TunablesRow(label: String, value: String, onCommit: (Int) -> Unit) {
 
 /** 单槽位编辑卡：provider 三选 + 本机模型下拉 + 外部引擎地址/密钥 */
 @Composable
-private fun SlotEditorCard(slot: String, sc: com.rulebook.game.ai.SlotConfig, allGguf: List<String>, repo: AppRepository) {
+private fun SlotEditorCard(slot: String, sc: com.rulebook.game.llm.SlotConfig, allGguf: List<String>, repo: AppRepository) {
     Column(Modifier.fillMaxWidth().background(AppColors.panel, RoundedCornerShape(6.dp)).padding(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${SlotNames.name(slot)} [${slot}]", color = Color(0xFFE6DFE6), fontWeight = FontWeight.Bold, fontSize = 13.sp)

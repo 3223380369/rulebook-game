@@ -1,7 +1,7 @@
 package com.rulebook.game.engine
 
 import com.rulebook.game.ai.Director
-import com.rulebook.game.ai.SlotConfig
+import com.rulebook.game.llm.SlotConfig
 import com.rulebook.game.ai.SpeakContext
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
