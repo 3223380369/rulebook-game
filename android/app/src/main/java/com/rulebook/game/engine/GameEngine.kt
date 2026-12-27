@@ -86,8 +86,8 @@ class GameEngine(
     private var scriptSource: String? = null
     private var gmRewrites = 0               // v2.0.7：执笔人已改写次数（上限 2）
     private val directivesByPlayer = mutableMapOf<String, String>() // v2.3.1 重命名：异常者 GM 密令（原 _directives）
-    val nightMemory = com.rulebook.game.ai.NightMemory() // v2.2：L1/L2 分层记忆
-    val lorebook: List<com.rulebook.game.ai.Lorebook.Entry> = mutableListOf()
+    val nightMemory = com.rulebook.game.memory.NightMemory() // v2.2：L1/L2 分层记忆
+    val lorebook: List<com.rulebook.game.memory.Lorebook.Entry> = mutableListOf()
 
     init {
         val scId = (req["scenario_id"] as? String) ?: "hospital"
@@ -172,7 +172,7 @@ class GameEngine(
         }
 
         // v2.2：世界书构建（场景/房间/规则/密档条目）
-        val _lore = com.rulebook.game.ai.Lorebook.build(
+        val _lore = com.rulebook.game.memory.Lorebook.build(
             base.name, base.background, rooms.map { Triple(it.id, it.name, it.desc) },
             rules, escapeHint, aiPlayers.filter { it.isAnomaly }.map { it.name })
         (lorebook as MutableList).clear(); (lorebook as MutableList).addAll(_lore)
@@ -316,11 +316,11 @@ class GameEngine(
                     val people = aliveAis().joinToString("、") { "${it.name}${if (it.isAnomaly) "（异）" else ""}" }
                     val verified = rules.filter { it.publicStatus == RuleStatus.TRUE || it.publicStatus == RuleStatus.FALSE }
                         .joinToString("；") { "第${it.num}条已${if (it.publicStatus == RuleStatus.TRUE) "证真" else "证伪"}" }
-                    val loreHits = com.rulebook.game.ai.Lorebook.collect(lorebook, roomName(currentRoom) + " " + logs.takeLast(6).joinToString(" ") { it.text.take(40) }, godView, 6)
+                    val loreHits = com.rulebook.game.memory.Lorebook.collect(lorebook, roomName(currentRoom) + " " + logs.takeLast(6).joinToString(" ") { it.text.take(40) }, godView, 6)
                     val sceneFrame = (loreHits + listOf(scenario.tagline)).joinToString("\n")
                     // v2.2.4：向量记忆召回——历史日志中与当前情境最相关的 3 条事件
                     val idx = logs.filter { it.kind in listOf("event", "story", "vote") }.map { it.id to it.text }
-                    val recalled = com.rulebook.game.ai.VectorRecall.recall(idx, currentSceneText, 3)
+                    val recalled = com.rulebook.game.memory.VectorRecall.recall(idx, currentSceneText, 3)
                         .ifEmpty { logs.takeLast(5).map { "[最近] ${it.text.take(50)}" } }
                     val scene = director.gmScene(sceneFrame, roomName(currentRoom), people, verified, recalled)
                     currentSceneText = scene ?: "你在${roomName(currentRoom)}驻足，空气骤然沉了下来——有什么东西正在注视着你们。"
