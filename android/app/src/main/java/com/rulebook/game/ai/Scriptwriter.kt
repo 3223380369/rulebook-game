@@ -25,15 +25,28 @@ object Scriptwriter {
 只输出 JSON，格式：
 {"name":"场景名","tagline":"一句话","background":"120字内背景","rooms":[{"id":"pinyin_id","name":"房间名","desc":"20字内描述"}（5-6个）],"rules":["规则1","规则2",...],"escape_hint":"逃生漏洞的完整描述（只在游戏结束揭晓）","items":["物品1","物品2",...]}"""
 
+    /** v2.2.1 角色支线：为异常者生成一句 GM 私密策略指令（模型可用走模型，离线返回 null 用默认密令） */
+    suspend fun gmDirectiveFor(slots: Map<String, com.rulebook.game.ai.SlotConfig>, anomalyName: String, personaShort: String, seed: Long): String? {
+        val slot = slots[SLOT] ?: return null
+        if (slot.provider == "mock") return null
+        return try {
+            val (txt, _) = Providers.chatOnce(slot,
+                listOf(
+                    ChatMessage("system", "你是幕后执笔人「它」。你亲手把异常伪装进了幸存者中。为它写一句 40 字内的私密行动指令（如何伪装、何时误导、把矛头引向谁）。只输出指令正文。"),
+                    ChatMessage("user", "伪装对象：$anomalyName（人格：${personaShort.take(30)}）。本局种子：$seed")),
+                org.json.JSONObject())
+            txt.take(60).ifEmpty { null }
+        } catch (_: Exception) { null }
+    }
+
     /** 生成一局剧本：优先执笔人模型，失败/离线用程序化锻造器 */
     suspend fun forge(repo: AppRepository, seed: Long): BuiltScenario = withContext(Dispatchers.IO) {
         val slot = repo.config.slots[SLOT]
         if (slot != null && slot.provider != "mock") {
             try {
-                val stats = repo.statsContext()
                 val (txt, tag) = Providers.chatOnce(slot,
                     listOf(ChatMessage("system", GM_PROMPT),
-                        ChatMessage("user", "为本局锻造一套全新的怪谈剧本与规则（JSON）。本局随机种子：$seed。场景类型、地点组合、规则内容都要与以往不同。\n\n【战绩情报】$stats")),
+                        ChatMessage("user", "为本局锻造一套全新的怪谈剧本与规则（JSON）。本局随机种子：$seed。场景类型、地点组合、规则内容都要与以往不同。")),
                     repo.config.rawGlobal)
                 parseJson(txt, seed, "执笔人:$tag")?.let { return@withContext it }
             } catch (_: Exception) { /* 落到程序化锻造 */ }

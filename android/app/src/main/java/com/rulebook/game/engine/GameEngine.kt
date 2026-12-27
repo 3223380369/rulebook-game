@@ -70,6 +70,7 @@ class GameEngine(
     private var escapeHint: String? = null
     private var scriptSource: String? = null
     private var gmRewrites = 0               // v2.0.7：执笔人已改写次数（上限 2）
+    @Volatile private var _directives: MutableMap<String, String> = mutableMapOf() // v2.2.1：异常者 GM 密令
     val nightMemory = com.rulebook.game.ai.NightMemory() // v2.2：L1/L2 分层记忆
     val lorebook: List<com.rulebook.game.ai.MemorySystem.Entry> = mutableListOf()
 
@@ -128,6 +129,24 @@ class GameEngine(
         }
 
         log("system", "【$title】\n${base.background}")
+        // v2.2.1 角色支线：为每个异常者生成执笔人密令（异步，生成前用默认密令）
+        val directiveMap = mutableMapOf<String, String>()
+        for (p in aiPlayers.filter { it.isAnomaly }) {
+            directiveMap[p.id] = "悄悄伪装成担忧大家的好人，适度误导规则理解，把嫌疑引向清醒者。"
+        }
+        if (director.slots()[com.rulebook.game.ai.Scriptwriter.SLOT]?.provider != "mock") {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                for (p in aiPlayers.filter { it.isAnomaly }) {
+                    try {
+                        val d = com.rulebook.game.ai.Scriptwriter.gmDirectiveFor(
+                            director.slots(), p.name, p.persona.split("。")[0], seed)
+                        if (d != null) directiveMap[p.id] = d
+                    } catch (_: Throwable) {}
+                }
+            }
+        }
+        _directives = directiveMap
+
         // v2.2：世界书构建（场景/房间/规则/密档条目）
         val _lore = com.rulebook.game.ai.MemorySystem.build(
             base.name, base.background, rooms.map { Triple(it.id, it.name, it.desc) },
@@ -189,6 +208,7 @@ class GameEngine(
             beat = beat, turn = turn, seed = seed, recentLogs = recent,
             suspects = aliveAis().filter { it.marked }.map { it.name },
             lastPlayerEvent = lastPe,
+            directives = _directives.toMap(), // v2.2.1：异常者 GM 密令
         )
     }
 

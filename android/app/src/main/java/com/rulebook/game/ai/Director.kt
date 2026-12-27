@@ -50,6 +50,8 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
                 var extra = ""
                 if (p.isAnomaly) {
                     extra += "\n【隐藏身份确认】你体内有东西在清醒——你【就是异常】，严格执行规则 3 的误导策略，但伪装好自己。\n"
+                    // v2.2.1：执笔人密令（角色支线——由执笔人模型为本局异常者量身下达）
+                    context.directives[p.id]?.let { extra += "\n【执笔人密令】$it\n" }
                 }
                 if (context.playerSpeech.isNotBlank()) {
                     extra += "\n【刚刚人类玩家对大家说】：${context.playerSpeech.take(200)}\n请优先回应玩家的话。"
@@ -225,4 +227,5 @@ data class SpeakContext(
     val suspects: List<String>,
     val lastPlayerEvent: String = "",
     val playerSpeech: String = "",
+    val directives: Map<String, String> = emptyMap(), // v2.2.1：异常者 GM 密令（id -> 指令）
 )
