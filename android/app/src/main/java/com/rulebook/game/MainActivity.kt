@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
                                     ttsEnabled = ttsEnabled,
                                     autoState = autoState,
                                     onAutoControl = { cmd -> onAutoControl(cmd) },
+                                    onShareScript = { shareScript() },
                                 )
                             }
                         }
@@ -212,6 +213,20 @@ class MainActivity : ComponentActivity() {
             onError = { msg -> runOnUiThread { actionError = msg } })
         autoState = "running"
         pilot!!.start(lifecycleScope)
+    }
+
+    /** v2.0.8：系统分享面板导出剧本战报 */
+    private fun shareScript() {
+        val g = pendingGameId?.let { AppRepository.get(this).game(it) } ?: return
+        val text = try { g.exportScript() } catch (_: Throwable) { return }
+        try {
+            val i = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "诡夜守则剧本战报")
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(i, "分享剧本战报"))
+        } catch (_: Throwable) {}
     }
 
     private fun onAutoControl(cmd: String) {

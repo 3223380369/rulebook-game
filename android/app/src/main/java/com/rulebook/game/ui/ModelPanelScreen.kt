@@ -57,6 +57,28 @@ fun ModelPanelScreen(onClose: () -> Unit) {
 
         Text(overview, color = Color(0xFFCBBFD0), fontSize = 12.sp, lineHeight = 17.sp,
             modifier = Modifier.fillMaxWidth().background(AppColors.panel, RoundedCornerShape(6.dp)).padding(10.dp))
+        Spacer(Modifier.height(4.dp))
+        var benchText by remember { mutableStateOf("") }
+        var benching by remember { mutableStateOf(false) }
+        Button(onClick = {
+            if (benching) return@Button
+            benching = true
+            benchText = "测速中（生成一段短文本）…"
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val gguf = repo.config.slots["survivor_1"]?.ggufFile ?: ""
+                val t0 = System.currentTimeMillis()
+                val out = com.rulebook.game.native.LocalModelRuntime.generateBlocking(
+                    gguf, "你是测速工具。", "只回复四个字：引擎正常", 16)
+                val ms = System.currentTimeMillis() - t0
+                val speed = com.rulebook.game.native.LocalModelRuntime.getLastSpeedText()
+                benchText = if (out != null) "测速完成（${ms}ms）：$speed" else "测速失败：模型未加载，请先下载并绑定"
+                benching = false
+            }
+        }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8F2424)),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+            Text(if (benching) "测速中…" else "⚡ 本机推理测速（PocketPal 式 benchmark）", fontSize = 11.sp)
+        }
+        if (benchText.isNotEmpty()) Text(benchText, color = AppColors.green, fontSize = 11.sp)
         Spacer(Modifier.height(6.dp))
         Text(probesText, color = Color(0xFFCBBFD0), fontSize = 11.sp, lineHeight = 15.sp,
             modifier = Modifier.fillMaxWidth().background(AppColors.panel, RoundedCornerShape(6.dp)).padding(10.dp))

@@ -34,6 +34,7 @@ fun GameScreen(
     ttsEnabled: Boolean,
     autoState: String? = null,
     onAutoControl: (String) -> Unit = {},
+    onShareScript: () -> Unit = {},
 ) {
     var filter by remember { mutableStateOf("all") }
     var speakText by remember { mutableStateOf("") }
@@ -345,6 +346,11 @@ fun GameScreen(
                 Spacer(Modifier.height(8.dp))
                 Text("全部异常：「它」是：${res.anomalies.joinToString("、")}", color = Color(0xFFF0C878), fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
+                Button(onClick = onShareScript, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3D311C))) {
+                    Text("📤 分享本局剧本战报（执笔人生成+真相+漏洞）")
+                }
+                Spacer(Modifier.height(6.dp))
                 Button(onClick = onBackLobby, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8F2424))) {
                     Text("再开一局（回到规则编辑）")

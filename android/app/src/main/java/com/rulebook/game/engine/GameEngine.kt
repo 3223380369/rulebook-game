@@ -586,6 +586,22 @@ class GameEngine(
     }
 
     // ---------- 状态快照（供 Compose UI 消费） ----------
+    /** v2.0.8：剧本战报导出——终局后可一键分享（执笔人剧本 + 真相 + 漏洞揭晓 + 结局） */
+    fun exportScript(): String {
+        val res = result
+        val r = res
+        val sb = StringBuilder()
+        sb.append("《诡夜守则》战报 · $title\n")
+        sb.append("剧本来源：${scriptSource ?: "内置场景"}（执笔人随机生成）\n")
+        sb.append("结局：【${r?.title ?: "进行中"}】${r?.text?.take(120) ?: ""}\n")
+        sb.append("\n—— 本局规则真相 ——\n")
+        rules.forEach { sb.append("第${it.num}条 ${if (it.isTrue) "【真】" else "【假】"} ${it.text}\n") }
+        escapeHint?.let { sb.append("\n—— 执笔人的漏洞设计揭晓 ——\n$it\n") }
+        sb.append("\n「它」是：${aiPlayers.filter { it.isAnomaly }.joinToString("、") { it.name }}\n")
+        sb.append("—— 由 Android 原生版《诡夜守则》AI 全自动生成与游玩 ——")
+        return sb.toString()
+    }
+
     fun toPublic(): PublicState {
         val ais = aiPlayers.map { p ->
             val sc = cfg[p.slot] ?: SlotConfig()
