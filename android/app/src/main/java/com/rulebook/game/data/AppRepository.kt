@@ -70,6 +70,44 @@ class AppRepository private constructor(context: Context) {
     suspend fun forgeScenario(seed: Long): com.rulebook.game.ai.Scriptwriter.BuiltScenario =
         com.rulebook.game.ai.Scriptwriter.forge(this, seed)
 
+    // ---------- v2.0.9：战绩闭环 + 战报留档 ----------
+    private val statsFile: File get() = File(filesDir, "stats.json")
+    private val reportsDir: File get() = File(filesDir, "battle_reports").apply { mkdirs() }
+
+    /** 一局终局后调用：累计战绩 + 落盘战报。执笔人下一局会读到这份战绩调整杀心。 */
+    fun recordResult(win: Boolean, title: String, report: String, scriptSource: String?) {
+        try {
+            val json = if (statsFile.exists()) {
+                try { org.json.JSONObject(statsFile.readText()) } catch (_: Exception) { org.json.JSONObject() }
+            } else org.json.JSONObject()
+            val wins = json.optInt("wins", 0) + if (win) 1 else 0
+            val losses = json.optInt("losses", 0) + if (win) 0 else 1
+            json.put("wins", wins).put("losses", losses)
+            json.put("last_title", title).put("last_win", win)
+            json.put("updated_at", System.currentTimeMillis())
+            statsFile.writeText(json.toString(2))
+            val f = File(reportsDir, "battle_${System.currentTimeMillis()}.txt")
+            f.writeText(report)
+            while (reportsDir.listFiles()?.size ?: 0 > 20) {
+                reportsDir.listFiles()?.minByOrNull { it.name }?.delete()
+            }
+        } catch (_: Throwable) {}
+    }
+
+    /** 给执笔人的战绩上下文（难度自适应的依据） */
+    fun statsContext(): String {
+        return try {
+            if (!statsFile.exists()) return "（这是你的第一次狩猎，尚无战绩记录。）"
+            val json = org.json.JSONObject(statsFile.readText())
+            val wins = json.optInt("wins", 0)
+            val losses = json.optInt("losses", 0)
+            val last = json.optString("last_title", "")
+            if (wins + losses == 0) return "（尚无有效战绩。）"
+            "玩家战绩：${wins} 胜 ${losses} 负，上一局结局「$last」。" +
+                if (wins > losses) "上一批猎物逃出去了——这次写得更隐蔽、更致命，堵住上次的疏漏。" else "你成功了，但猎物们开始学习——这次务必换一套新的花招。"
+        } catch (_: Throwable) { "（战绩读取失败，按常规狩猎处理。）" }
+    }
+
     fun newGame(req: Map<String, Any?>, seed: Long? = null): GameEngine {
         val g = GameEngine(req, director, seed)
         synchronized(games) {

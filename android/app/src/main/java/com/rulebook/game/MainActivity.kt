@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private var ttsEnabled by mutableStateOf(false)
     private var autoState by mutableStateOf<String?>(null)
     private var pilot: AutoPilot? = null
+    private val recordedGames = mutableSetOf<String>() // v2.0.9：终局只记录一次
 
     private var pendingGameId: String? = null
     private var tts: android.speech.tts.TextToSpeech? = null
@@ -209,7 +210,21 @@ class MainActivity : ComponentActivity() {
         val repo = AppRepository.get(this)
         pilot?.stop()
         pilot = AutoPilot(repo, gid, speedMs = 1200L,
-            onTick = { st -> runOnUiThread { gameState = st; busy = false } },
+            onTick = { st ->
+                runOnUiThread {
+                    gameState = st; busy = false
+                    // v2.0.9：终局战绩闭环（去重）——执笔人下一局按战绩调整杀心
+                    if (st.result != null && !recordedGames.contains(gid)) {
+                        recordedGames.add(gid)
+                        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            try {
+                                val g2 = AppRepository.get(this@MainActivity).game(gid)
+                                g2?.let { repo.recordResult(st.result!!.win, st.result!!.title, it.exportScript(), st.result!!.scriptSource) }
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                }
+            },
             onError = { msg -> runOnUiThread { actionError = msg } })
         autoState = "running"
         pilot!!.start(lifecycleScope)
@@ -257,6 +272,16 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     gameState = st
                     busy = false
+                    // v2.0.9：终局战绩闭环（手动模式同样记录）
+                    if (st.result != null && !recordedGames.contains(gid)) {
+                        recordedGames.add(gid)
+                        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            try {
+                                val g2 = AppRepository.get(this@MainActivity).game(gid)
+                                g2?.let { AppRepository.get(this@MainActivity).recordResult(st.result!!.win, st.result!!.title, it.exportScript(), st.result!!.scriptSource) }
+                            } catch (_: Throwable) {}
+                        }
+                    }
                     if (ttsEnabled) speakNewLogs(st)
                 }
             } catch (e: Exception) {
