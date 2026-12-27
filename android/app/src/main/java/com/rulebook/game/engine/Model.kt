@@ -57,6 +57,8 @@ data class AiPlayer(
     val beliefs: MutableList<String>,
     val suspicion: MutableMap<String, Double>,
     var marked: Boolean = false,
+    val memory: MutableList<String> = mutableListOf(),      // v2.0.6：观察记忆流
+    val pastSpeeches: MutableList<String> = mutableListOf(), // v2.0.6：防复读
 )
 
 data class GameResult(

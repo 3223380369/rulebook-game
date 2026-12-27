@@ -279,6 +279,11 @@ class GameEngine(
         }
         if (rule != null) usedRuleEvents.add(rule.id)
         pendingEvent = null
+        // v2.0.6：写入各角色记忆流——他们亲眼看见玩家的选择
+        for (p in aliveAis()) {
+            p.memory.add("[第${turn}夜·目击] 玩家在${roomName(currentRoom)}选择了：${opt.label.take(24)}")
+            if (p.memory.size > 12) p.memory.removeAt(0)
+        }
         log("event", "你的选择：${opt.label}\n${res.text}")
         beat += 1
         busyLabel = "幸存者正在议论你的举动…"
@@ -320,6 +325,11 @@ class GameEngine(
                 inventory.add(item)
                 lines.add("搜到道具【$item】，已放入随身物品。")
             }
+        }
+        // v2.0.6：搜查结果写入目击者记忆
+        aliveAis().forEach { p ->
+            p.memory.add("[第${turn}夜·听说] 玩家刚搜查了${roomName(currentRoom)}")
+            if (p.memory.size > 12) p.memory.removeAt(0)
         }
         if (lines.isEmpty()) {
             lines.add("你只找到了一些潮湿的纸屑，纸屑上用指甲划着：'别全信墙上的字。'（SAN -2）")
@@ -394,6 +404,13 @@ class GameEngine(
                 }
             } else {
                 briefs.add("【${p.name}】夜里摸去了【${rm.name}】，天亮前带回一句嘟囔：「那边有地方的规矩跟咱们听到的不一样。」")
+            }
+        }
+        // v2.0.6：夜行观察写入各自记忆
+        for ((i, p) in aliveAis().withIndex()) {
+            if (i < briefs.size) {
+                p.memory.add("[第${turn}夜·亲历] " + briefs[i].take(44))
+                if (p.memory.size > 12) p.memory.removeAt(0)
             }
         }
         for (b in briefs) log("story", b)
@@ -475,6 +492,11 @@ class GameEngine(
             }
             val out = aiPlayers.first { it.id == outId }
             out.alive = false
+            // v2.0.6：放逐写入全体记忆（下一轮发言会引用）
+            aliveAis().forEach { p ->
+                p.memory.add("[第${turn}夜·审判] ${out.name} 被我们投了出去")
+                if (p.memory.size > 12) p.memory.removeAt(0)
+            }
             log("vote", summaryLines.joinToString("\n"))
             if (out.isAnomaly) {
                 out.status = "已净化"

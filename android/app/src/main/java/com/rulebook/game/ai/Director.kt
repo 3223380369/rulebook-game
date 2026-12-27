@@ -44,6 +44,8 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
                 val task = Prompts.NORMAL_TASK_TEMPLATE
                     .replace("{belief_rules}", beliefText(rules, p.beliefs))
                     .replace("{recent_logs}", context.recentLogs.takeLast(8).joinToString("\n"))
+                    .replace("{memory}", p.memory.takeLast(5).joinToString("\n").ifEmpty { "（你还没记住什么具体的事）" })
+                    .replace("{past}", p.pastSpeeches.takeLast(3).joinToString("；").ifEmpty { "（你还没开过口）" })
                 var extra = ""
                 if (p.isAnomaly) {
                     extra += "\n【隐藏身份确认】你体内有东西在清醒——你【就是异常】，严格执行规则 3 的误导策略，但伪装好自己。\n"
@@ -61,6 +63,13 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
                     txt = Regex("^\\s*${Regex.escape(p.name)}\\s*[:：]\\s*").replace(txt, "").trim()
                 }
                 if (txt.isEmpty()) txt = MockBrain.speak(p, rules, context.beat, context.seed, context.suspects, context.lastPlayerEvent)
+                // v2.0.6：发言存档供防复读
+                if (txt.isNotEmpty()) {
+                    synchronized(p.pastSpeeches) {
+                        p.pastSpeeches.add(txt.take(60))
+                        while (p.pastSpeeches.size > 6) p.pastSpeeches.removeAt(0)
+                    }
+                }
                 p.id to txt.take(220)
             }
         }.awaitAll().toMap()

@@ -30,6 +30,10 @@ class AppConfig {
     @Volatile
     var modelsJsonActive: Boolean = false
 
+    /** v2.0.6：观战模式中替玩家做关键决策的槽位（可在模型面板切换） */
+    @Volatile
+    var autoDecisionSlot: String = "survivor_1"
+
     /** 槽位修改的唯一入口：更新 + bump 版本（UI 收集此流自动重组） */
     fun updateSlot(slot: String, cfg: SlotConfig) {
         slots[slot] = cfg

@@ -12,6 +12,10 @@ object MockBrain {
 
     fun speak(p: AiPlayer, rules: List<Rule>, beat: Int, seed: Long, suspects: List<String>, lastPlayerEvent: String): String {
         val rng = Random("$seed-$beat-${p.id}".hashCode().toLong())
+        val past: List<String> = p.pastSpeeches
+        fun fresh(candidates: List<String>): String =
+            candidates.filter { c -> past.none { it == c || it.contains(c.take(20)) } }
+                .ifEmpty { candidates }.pick(rng)
         val isAno = p.isAnomaly
         val belRules = rules.filter { p.beliefs.contains(it.id) }
         val rulePick = belRules.pickOrNull(rng) ?: rules.pickOrNull(rng)

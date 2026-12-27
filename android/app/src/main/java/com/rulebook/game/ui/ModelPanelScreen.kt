@@ -139,6 +139,18 @@ fun ModelPanelScreen(onClose: () -> Unit) {
         }
 
         Spacer(Modifier.height(14.dp))
+        Text("全自动观战：由谁替玩家做关键决策（遭遇抉择/投票）", color = Color(0xFFF0D6B0), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("survivor_1" to "林晚", "survivor_2" to "陈默", "survivor_3" to "老周",
+                "host" to "主持人").forEach { (slot, label) ->
+                FilterChip(selected = repo.config.autoDecisionSlot == slot,
+                    onClick = { repo.config.autoDecisionSlot = slot; repo.saveConfig() },
+                    label = { Text(label, fontSize = 11.sp) })
+            }
+        }
+        Text("提示：选一个绑定较强模型的槽位，观战决策质量更高。",
+            color = AppColors.muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
+        Spacer(Modifier.height(14.dp))
         Text("推理参数调优（自动按设备适配，可手动覆盖）", color = Color(0xFFF0D6B0), fontWeight = FontWeight.Bold, fontSize = 14.sp)
         TunablesRow("线程数", Tunables.llamaThreads.toString()) { v -> Tunables.llamaThreads = v }
         TunablesRow("上下文窗口", Tunables.llamaCtxSize.toString()) { v -> Tunables.llamaCtxSize = v }

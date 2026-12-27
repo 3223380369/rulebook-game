@@ -20,13 +20,14 @@ class AutoPilot(
     private val repo: AppRepository,
     private val gameId: String,
     private val speedMs: Long = 1200,
-    private val decisionSlot: String = "survivor_1",   // 用哪个槽位的模型替玩家做关键决策
+    private val decisionSlotIn: String = "",           // v2.0.6：显式传入优先，否则读全局 autoDecisionSlot
     private val onTick: (PublicState) -> Unit,
     private val onError: (String) -> Unit,
 ) {
     @Volatile var running = false
         private set
     @Volatile var paused = false
+    private var decisionSlot: String = "survivor_1"
     private var job: Job? = null
     private val rng = Random(System.nanoTime())
 
@@ -34,6 +35,7 @@ class AutoPilot(
         if (running) return
         running = true
         paused = false
+        decisionSlot = decisionSlotIn.ifEmpty { repo.config.autoDecisionSlot }
         job = scope.launch(Dispatchers.Default) { run() }
     }
 
