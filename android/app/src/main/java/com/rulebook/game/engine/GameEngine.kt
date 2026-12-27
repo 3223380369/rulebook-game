@@ -536,6 +536,17 @@ class GameEngine(
         val alive = aliveAis().map { it.name }.joinToString("、")
         nightMemory.updateGlobal("第$turn 夜后存活：$alive；SAN=$san；已验证真规则 ${rules.count { it.publicStatus == RuleStatus.TRUE }} 条")
         for (b in briefs) log("story", b) // 原有播报保留
+        // v2.2.5：反思机制——每 3 夜全员对记忆做一次反思（Generative Agents）
+        if (turn % 3 == 0) {
+            try {
+                for (p in aliveAis()) {
+                    val insight = director.reflect(p, rules, context())
+                    p.memory.add(0, "[反思·第$turn 夜] $insight")
+                    if (p.memory.size > 12) p.memory.removeAt(p.memory.size - 1)
+                }
+                log("narration", "夜深了，每个人都在心里重新盘算着什么……（第 $turn 夜的反思时刻）")
+            } catch (_: Throwable) {}
+        }
         // v2.0.5：执笔人每夜干预——「它」用专属模型亲述今晚的暗处动作（失败静默落模板）
         try {
             val gmLine = director.gmNightNarrate(briefs, turn)

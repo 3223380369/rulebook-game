@@ -158,6 +158,34 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
         return out
     }
 
+    /** v2.2.5：反思机制（Generative Agents）——每 3 夜对记忆流做一次反思，产出"局势理解"。
+     *  反思文本写入角色 memory 顶部，后续发言会引用自己的反思结论。 */
+    suspend fun reflect(p: com.rulebook.game.engine.AiPlayer, rules: List<com.rulebook.game.engine.Rule>, context: SpeakContext): String {
+        // 先试 LLM：基于记忆流+嫌疑做归纳
+        val slot = slots()[p.slot]
+        if (slot != null && slot.provider != "mock") {
+            val memText = p.memory.takeLast(8).joinToString("\n")
+            val susText = p.suspicion.entries.sortedByDescending { it.value }.take(3)
+                .joinToString("；") { "${it.key}:${"%.1f".format(it.value)}分" }
+            try {
+                val (txt, _) = Providers.chatOnce(slot, listOf(
+                    ChatMessage("system", "你是${p.persona.split("。")[0]}。基于下面的事件记忆与你对各人的怀疑度，写一句不超过 50 字的局势反思（你怀疑谁、为什么、下一步打算）。只输出反思正文。"),
+                    ChatMessage("user", "事件记忆：\n$memText\n\n怀疑度：$susText")), context.directives.let { null } ?: null)
+                if (txt.isNotEmpty()) return txt.take(50)
+            } catch (_: Exception) {}
+        }
+        // 启发式兜底：结合嫌疑排序与已验证规则
+        val top = p.suspicion.entries.filter { it.key != p.id }.maxByOrNull { it.value }
+        val verified = rules.filter { it.publicStatus != com.rulebook.game.engine.RuleStatus.UNKNOWN }
+        val nameOfTop = top?.let { "P${it.key.removePrefix("P").toIntOrNull() ?: 0}" } ?: ""
+        return buildString {
+            append("冷静下来想想：已确认 ${verified.size} 条规则真假")
+            if (top != null) append("，我对 $nameOfTop 的怀疑最大（${"%.1f".format(top.value)} 分）")
+            append("。接下来")
+            append(if (p.isAnomaly) "要更小心地不带别人注意。" else "盯紧最可疑的人，同时别乱碰没验证过的规则。")
+        }
+    }
+
     /** v2.1 跳1：GM 生成开放式局面 */
     suspend fun gmScene(sceneFrame: String, room: String, people: String, verified: String, recent: List<String>): String? {
         val slot = slots()["scriptwriter"] ?: return null
