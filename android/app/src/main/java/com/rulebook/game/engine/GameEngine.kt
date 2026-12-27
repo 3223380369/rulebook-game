@@ -70,6 +70,8 @@ class GameEngine(
     private var escapeHint: String? = null
     private var scriptSource: String? = null
     private var gmRewrites = 0               // v2.0.7：执笔人已改写次数（上限 2）
+    val nightMemory = com.rulebook.game.ai.NightMemory() // v2.2：L1/L2 分层记忆
+    val lorebook: List<com.rulebook.game.ai.MemorySystem.Entry> = mutableListOf()
 
     init {
         val scId = (req["scenario_id"] as? String) ?: "hospital"
@@ -126,6 +128,12 @@ class GameEngine(
         }
 
         log("system", "【$title】\n${base.background}")
+        // v2.2：世界书构建（场景/房间/规则/密档条目）
+        val _lore = com.rulebook.game.ai.MemorySystem.build(
+            base.name, base.background, rooms.map { Triple(it.id, it.name, it.desc) },
+            rules, escapeHint, aiPlayers.filter { it.isAnomaly }.map { it.name })
+        (lorebook as MutableList).clear(); (lorebook as MutableList).addAll(_lore)
+
         log("rule", "【主线：活下去。】墙上的守则共有 ${rules.size} 条（其中混有被人篡改或凭空多出来的假规则）。" +
             "你们之中混进了 $nAnomaly 个「它」。活过 $maxTurns 夜迎来黎明，或在夜间审判中放逐全部异常。" +
             "在「探索」中验证规则真伪，在「讨论/投票」中找出异常。你的言行会影响大家对你的判断。" +
@@ -259,7 +267,9 @@ class GameEngine(
                     val people = aliveAis().joinToString("、") { "${it.name}${if (it.isAnomaly) "（异）" else ""}" }
                     val verified = rules.filter { it.publicStatus == RuleStatus.TRUE || it.publicStatus == RuleStatus.FALSE }
                         .joinToString("；") { "第${it.num}条已${if (it.publicStatus == RuleStatus.TRUE) "证真" else "证伪"}" }
-                    val scene = director.gmScene(scenario.background, roomName(currentRoom), people, verified, logs.takeLast(5).map { it.text.take(50) })
+                    val loreHits = com.rulebook.game.ai.MemorySystem.collect(lorebook, roomName(currentRoom) + " " + logs.takeLast(6).joinToString(" ") { it.text.take(40) }, godView, 6)
+                    val sceneFrame = (loreHits + listOf(scenario.tagline)).joinToString("\n")
+                    val scene = director.gmScene(sceneFrame, roomName(currentRoom), people, verified, logs.takeLast(5).map { it.text.take(50) })
                     currentSceneText = scene ?: "你在${roomName(currentRoom)}驻足，空气骤然沉了下来——有什么东西正在注视着你们。"
                     log("event", "【局面】$currentSceneText")
                     // AI 们像真人一样各自决定行动（并行意图）
@@ -497,6 +507,11 @@ class GameEngine(
             }
         }
         for (b in briefs) log("story", b)
+        // v2.2：L1 夜纪要 + L2 战况摘要（执笔人可用时由模型产出，离线用要点拼接）
+        nightMemory.addNight(turn, briefs.take(3).joinToString("；") { it.take(40) })
+        val alive = aliveAis().map { it.name }.joinToString("、")
+        nightMemory.updateGlobal("第$turn 夜后存活：$alive；SAN=$san；已验证真规则 ${rules.count { it.publicStatus == RuleStatus.TRUE }} 条")
+        for (b in briefs) log("story", b) // 原有播报保留
         // v2.0.5：执笔人每夜干预——「它」用专属模型亲述今晚的暗处动作（失败静默落模板）
         try {
             val gmLine = director.gmNightNarrate(briefs, turn)
