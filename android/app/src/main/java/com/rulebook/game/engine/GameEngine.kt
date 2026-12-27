@@ -397,6 +397,11 @@ class GameEngine(
             }
         }
         for (b in briefs) log("story", b)
+        // v2.0.5：执笔人每夜干预——「它」用专属模型亲述今晚的暗处动作（失败静默落模板）
+        try {
+            val gmLine = director.gmNightNarrate(briefs, turn)
+            if (gmLine != null) log("narration", gmLine, speaker = "执笔人", modelTag = "scriptwriter")
+        } catch (_: Throwable) {}
         beat += 1
         busyLabel = "审判开始，幸存者们各执一词…"
         // 2) 全体存活 AI 审判讨论

@@ -25,8 +25,11 @@ object LocalModelRuntime {
         Thread(r, "llama-infer").apply { priority = Thread.MAX_PRIORITY }
     }
 
+    private const val MAX_RESIDENT = 2 // 同驻模型上限（3 个全驻留约需 4.6GB，超限 LRU 释放）
+
     // ggufFile -> Session 指针（0 = 未加载）
     private val sessions = ConcurrentHashMap<String, Long>()
+    private val lastUsed = ConcurrentHashMap<String, Long>() // v2.0.5：LRU 依据
 
     @Volatile
     private var lastSpeedText: String = ""
@@ -79,9 +82,24 @@ object LocalModelRuntime {
         return try { future.get() } catch (_: Exception) { null }
     }
 
+    /** v2.0.5：LRU 内存保护——同驻会话超过 MAX_RESIDENT 时释放最久未用的模型 */
+    private fun evictIfNeeded(keep: String) {
+        while (sessions.size >= MAX_RESIDENT) {
+            val victim = sessions.entries
+                .filter { it.key != keep && it.value != 0L }
+                .minByOrNull { lastUsed[it.key] ?: 0L } ?: break
+            try {
+                Log.i(TAG, "LRU evict model: ${victim.key}")
+                LlamaJni.nativeFree(victim.value)
+            } catch (_: Throwable) {}
+            sessions.remove(victim.key)
+        }
+    }
+
     /** 加载（或复用）模型会话；返回指针，0 表示失败 */
     private fun ensureSession(ggufName: String): Long {
-        sessions[ggufName]?.let { if (it != 0L) return it }
+        sessions[ggufName]?.let { if (it != 0L) { lastUsed[ggufName] = System.nanoTime(); return it } }
+        evictIfNeeded(ggufName)
         val path = resolvePath(ggufName)
         val f = File(path)
         if (!f.exists() || f.length() < 1024 * 1024) {
@@ -91,6 +109,7 @@ object LocalModelRuntime {
         return try {
             val ptr = LlamaJni.nativeLoad(path, N_CTX, N_THREADS)
             sessions[ggufName] = ptr
+            lastUsed[ggufName] = System.nanoTime()
             Log.i(TAG, "model loaded ptr=$ptr: $path")
             ptr
         } catch (t: Throwable) {

@@ -112,6 +112,19 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
         MockBrain.mockVote(p, candidates, p.suspicion, context.seed, context.turn)
     }
 
+    /** v2.0.5：执笔人每夜干预——「它」用专属模型以第一人称播报今晚在暗处做了什么。
+     *  模型失败/离线返回 null（引擎落回模板叙述）。 */
+    suspend fun gmNightNarrate(briefs: List<String>, turn: Int): String? {
+        val slot = slots()["scriptwriter"] ?: return null
+        if (slot.provider == "mock") return null
+        val sys = ("你是规则怪谈的幕后执笔人「它」，就是写下墙上守则的那个存在。" +
+            "用不超过110字的冷峻第一人称旁白，描述今晚你在暗处的动作与观察。" +
+            "直接输出旁白正文，不要复述要点原文，不要剧透谁是异常，要让读者感到你无处不在。")
+        val user = "第 $turn 夜发生的事件要点：\n" + briefs.joinToString("\n") { "- ${it.take(70)}" }
+        val txt = gen("scriptwriter", listOf(ChatMessage("system", sys), ChatMessage("user", user)))
+        return txt.take(200).ifEmpty { null }
+    }
+
     private fun beliefText(rules: List<com.rulebook.game.engine.Rule>, belIds: List<String>): String {
         val lines = rules.filter { belIds.contains(it.id) }.map { "- 第${it.num}条：${it.text}" }
         return lines.joinToString("\n").ifEmpty { "（你只记得大家都很危险，没记住具体条目）" }
