@@ -274,6 +274,30 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
         return Triple(narration, deltas, reveal?.toString())
     }
 
+    /** v2.3.7 PR-1：AI 投票生成（从 GameEngine.vote 抽出为可测试入口）。
+     *  策略：异常者/深度怀疑玩家的 AI 可能投玩家（概率启发式），否则走 vote()（LLM→mock 兜底）。
+     *  返回与 aliveAis 顺序对应的 (targetId, reason) 列表。 */
+    suspend fun collectAiVotes(
+        players: List<com.rulebook.game.engine.AiPlayer>,
+        candidates: List<Triple<String, String, Boolean>>,   // 含 "me"（玩家）
+        rules: List<com.rulebook.game.engine.Rule>,
+        context: SpeakContext,
+        rng: java.util.Random,
+    ): List<Pair<String, String>> {
+        return players.map { p ->
+            val susMe = p.suspicion["me"] ?: 0.0
+            if ((p.isAnomaly && rng.nextDouble() < 0.28) || (susMe >= 3 && rng.nextDouble() < 0.6)) {
+                "me" to listOf(
+                    "刚才那个试探反应太奇怪了，我怀疑你被污染了。",
+                    "大家都在守规矩，只有他一直在赌，我觉得不对劲。",
+                    "对不起，但我真觉得他从刚才起就不太像正常人了。",
+                ).let { l -> l[rng.nextInt(l.size)] }
+            } else {
+                vote(p, candidates, rules, context)
+            }
+        }
+    }
+
     private fun beliefText(rules: List<com.rulebook.game.engine.Rule>, belIds: List<String>): String {
         val lines = rules.filter { belIds.contains(it.id) }.map { "- 第${it.num}条：${it.text}" }
         return lines.joinToString("\n").ifEmpty { "（你只记得大家都很危险，没记住具体条目）" }
