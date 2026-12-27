@@ -322,21 +322,21 @@ class GameEngine(
                     val idx = logs.filter { it.kind in listOf("event", "story", "vote") }.map { it.id to it.text }
                     val recalled = com.rulebook.game.memory.VectorRecall.recall(idx, currentSceneText, 3)
                         .ifEmpty { logs.takeLast(5).map { "[最近] ${it.text.take(50)}" } }
-                    val scene = director.gmScene(sceneFrame, roomName(currentRoom), people, verified, recalled)
-                    currentSceneText = scene ?: "你在${roomName(currentRoom)}驻足，空气骤然沉了下来——有什么东西正在注视着你们。"
+                    // v2.3.8 PR-2：三跳管线封装为 Director.narrativeBeat（PhaseHandler 蓝图第 2 步）
+                    val beat = director.narrativeBeat(
+                        sceneFrame, roomName(currentRoom), people, aliveAis(), rules, verified,
+                        recalled, memoryOf = { p -> p.memory.takeLast(4).joinToString("；") },
+                        inventory = inventory, roomsForParse = rooms.map { it.name })
+                    currentSceneText = beat.scene
                     log("event", "【局面】$currentSceneText")
-                    // AI 们像真人一样各自决定行动（并行意图）
-                    val acts = director.freeActBatch(aliveAis(), currentSceneText, rules)
-                    for ((pid, intent) in acts) {
+                    // AI 意图即刻登记（move 类只记录叙事，不挪动全局房间——全局位置由玩家决策者决定）
+                    for ((pid, intent, action) in beat.aiEntries) {
                         freeActions.add(pid to intent)
                     }
-                    // AI 意图即刻翻译执行（move 类只记录叙事，不挪动全局房间——全局位置由玩家决策者决定）
-                    for ((pid, intent) in freeActions.toList()) {
+                    for ((pid, intent, action) in beat.aiEntries) {
                         if (pid == "me") continue
-                        val cmd = director.parseIntent(intent, rooms.map { it.name }, inventory)
-                        when (cmd.type) {
-                            "speak" -> log("chat", cmd.text ?: intent, speaker = nameOf(pid))
-                            "search", "explore", "use_item" -> log("story", "${nameOf(pid)}决定：$intent")
+                        when {
+                            action.startsWith("speak:") -> log("chat", action.removePrefix("speak:"), speaker = nameOf(pid))
                             else -> log("story", "${nameOf(pid)}决定：$intent")
                         }
                     }

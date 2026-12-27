@@ -81,7 +81,15 @@ class AutoPilot(
         // v2.3：当面对抗模式——对决时 AI 决策出招
         if (st.gameMode == "duel" && st.duel != null && st.duel!!.canPick) return decideDuel(st.duel!!.kind)
         if (narrative) {
-            if (st.phase == "explore") return decideFree(st)
+            if (st.phase == "explore") {
+                // v2.3.8 PR-2 修复：叙事模式必须先触发 explore（GM 局面生成器）再自由行动，
+                // 且每 3 轮后入夜——否则局面永不生成、夜永不推进（此前两个缺陷互相掩盖）
+                if (beat % 3 == 0 && st.can["explore"] == true) {
+                    repo.handleAction(gameId, Action(type = "explore"))
+                }
+                if (beat % 3 == 2 && st.can["end_explore"] == true) return Action(type = "end_explore")
+                return decideFree(st)
+            }
             if (st.phase == "judge") return decideVote(st)
         }
         return when (st.phase) {

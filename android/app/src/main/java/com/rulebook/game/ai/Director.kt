@@ -298,6 +298,33 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
         }
     }
 
+    /** v2.3.8 PR-2：叙事回合封装（PhaseHandler 蓝图第 2 步）——GM 局面 + AI 意图收集 + 意图翻译。
+     *  @return BeatResult(局面文本, AI 行动叙事行, 玩家建议行动意图)；GM/mock 失败时局面走兜底文本、意图为空。 */
+    data class BeatResult(val scene: String, val aiEntries: List<Triple<String, String, String>>, val suggestedPlayerIntent: String)
+
+    suspend fun narrativeBeat(
+        sceneFrame: String, room: String, people: String,
+        players: List<com.rulebook.game.engine.AiPlayer>,
+        rules: List<com.rulebook.game.engine.Rule>,
+        verified: String, recent: List<String>,
+        memoryOf: (com.rulebook.game.engine.AiPlayer) -> String,
+        inventory: List<String>, roomsForParse: List<String>,
+    ): BeatResult {
+        val scene = gmScene(sceneFrame, room, people, verified, recent)
+            ?: "你在$room 驻足，空气骤然沉了下来——有什么东西正在注视着你们。"
+        val acts = freeActBatch(players, scene, rules)
+        val entries = mutableListOf<Triple<String, String, String>>()
+        for ((pid, intent) in acts) {
+            val cmd = parseIntent(intent, roomsForParse, inventory)
+            when (cmd.type) {
+                "speak" -> entries.add(Triple(pid, intent, "speak:${cmd.text ?: intent}"))
+                "search", "explore", "use_item" -> entries.add(Triple(pid, intent, "act:${cmd.type}"))
+                else -> entries.add(Triple(pid, intent, "act:misc"))
+            }
+        }
+        return BeatResult(scene, entries, "")
+    }
+
     private fun beliefText(rules: List<com.rulebook.game.engine.Rule>, belIds: List<String>): String {
         val lines = rules.filter { belIds.contains(it.id) }.map { "- 第${it.num}条：${it.text}" }
         return lines.joinToString("\n").ifEmpty { "（你只记得大家都很危险，没记住具体条目）" }
