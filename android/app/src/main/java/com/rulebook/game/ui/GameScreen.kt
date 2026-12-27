@@ -73,8 +73,13 @@ fun GameScreen(
             }
         }
         val shownSize = shownAll.size
-        LaunchedEffect(shownSize, autoState) { // v2.0.11：观战模式信息流自动跟随最新消息
-            if (autoState != null && shownSize > 0) listState.animateScrollToItem(shownSize - 1)
+        LaunchedEffect(shownSize, autoState) {
+            if (autoState != null && shownSize > 0) {
+                // v2.2.6 修复"一直跳动乱晃"：仅当用户本就停在底部附近时才跟随新消息，
+                // 且用瞬时 scrollToItem——不再每条消息强行 animate 拽回底部（用户上滑即获得自由）
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                if (lastVisible >= shownSize - 3) listState.scrollToItem(shownSize - 1)
+            }
         }
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             // AutoPilot 控制条

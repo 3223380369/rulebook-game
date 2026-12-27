@@ -163,7 +163,7 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
     suspend fun reflect(p: com.rulebook.game.engine.AiPlayer, rules: List<com.rulebook.game.engine.Rule>, context: SpeakContext): String {
         // 先试 LLM：基于记忆流+嫌疑做归纳
         val slot = slots()[p.slot]
-        if (slot != null && slot.provider != "mock") {
+        if (slot != null && slot.provider != "mock" && (slotStatus[p.slot]?.healthy ?: true)) {
             val memText = p.memory.takeLast(8).joinToString("\n")
             val susText = p.suspicion.entries.sortedByDescending { it.value }.take(3)
                 .joinToString("；") { "${it.key}:${"%.1f".format(it.value)}分" }
@@ -212,9 +212,14 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
         return txt.take(60).ifEmpty { "" }
     }
 
-    /** v2.1 跳2：并行收集全部 AI 的自由行动意图 */
+    /** v2.1 跳2：并行收集 AI 自由行动意图。v2.2.6 频控：每轮只让 2~3 名 AI 走真模型，
+     *  其余标记为"安静活动"——单局模型调用从每轮 5 次降到 2~3 次，避免小模型长时间阻塞。 */
     suspend fun freeActBatch(players: List<com.rulebook.game.engine.AiPlayer>, scene: String, rules: List<com.rulebook.game.engine.Rule>): List<Pair<String, String>> = coroutineScope {
-        players.map { p -> async { p.id to freeAct(p, scene, rules) } }.awaitAll().filter { it.second.isNotEmpty() }
+        val llmEnabled = players.filter { p -> (slots()[p.slot]?.provider ?: "mock") != "mock" }
+        val chosen = if (llmEnabled.size > 3) llmEnabled.shuffled().take(3) else llmEnabled
+        val mockCount = kotlin.math.max(0, players.size - chosen.size)
+        val results = chosen.map { p -> async { p.id to freeAct(p, scene, rules) } }.awaitAll().filter { it.second.isNotEmpty() }
+        if (mockCount > 0) results + ("others" to "其余 $mockCount 名幸存者安静地各自活动，没有明显的举动。") else results
     }
 
     /** v2.1 跳2b：意图 → 引擎命令（解析失败由调用方启发式兜底） */
