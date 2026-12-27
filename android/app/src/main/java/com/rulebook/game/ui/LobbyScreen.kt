@@ -166,7 +166,14 @@ fun LobbyScreen(
 
         Spacer(Modifier.height(10.dp))
         if (statsText.isNotEmpty()) {
+            val ki = repo.killIntent()
             Text("🗂 执笔人战绩档案 · $statsText", color = Color(0xFFC5AB77), fontSize = 11.sp, lineHeight = 16.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "🔪 执笔人杀意 Lv.${ki.level}「${ki.title}」——${ki.quote}",
+                color = when (ki.level) { 3 -> Color(0xFFE04848); 2 -> AppColors.gold; else -> AppColors.muted },
+                fontSize = 11.sp, lineHeight = 16.sp,
+            )
             Spacer(Modifier.height(8.dp))
         }
         Text(modelStatus, color = AppColors.muted, fontSize = 12.sp)

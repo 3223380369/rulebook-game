@@ -106,6 +106,25 @@ class AppRepository private constructor(context: Context) {
         } catch (_: Throwable) { emptyList() }
     }
 
+    /** v2.2.3：执笔人杀意等级（0=未知 1=试探 2=猎手 3=嗜血）——随玩家连胜递增 */
+    data class KillIntent(val level: Int, val title: String, val quote: String)
+
+    fun killIntent(): KillIntent {
+        return try {
+            if (!statsFile.exists()) return KillIntent(0, "未知", "它还没看清你的脸。")
+            val json = org.json.JSONObject(statsFile.readText())
+            val wins = json.optInt("wins", 0)
+            val losses = json.optInt("losses", 0)
+            val streak = wins - losses
+            when {
+                wins + losses == 0 -> KillIntent(0, "未知", "它还没看清你的脸。")
+                streak >= 2 -> KillIntent(3, "嗜血", "它开始享受这场游戏——每一夜都写得更狠。")
+                streak >= 1 -> KillIntent(2, "猎手", "它已记住你的脸，正把上次的疏漏一处处堵死。")
+                else -> KillIntent(1, "试探", "它暂时占优，但也在警惕你的成长。")
+            }
+        } catch (_: Throwable) { KillIntent(0, "未知", "它还没看清你的脸。") }
+    }
+
     /** 给执笔人的战绩上下文（难度自适应的依据） */
     fun statsContext(): String {
         return try {

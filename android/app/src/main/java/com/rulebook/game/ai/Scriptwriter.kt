@@ -44,9 +44,12 @@ object Scriptwriter {
         val slot = repo.config.slots[SLOT]
         if (slot != null && slot.provider != "mock") {
             try {
+                // v2.2.3：杀意等级 + 战绩情报注入（执笔人难度自适应）
+                val ki = repo.killIntent()
+                val stats = repo.statsContext() + "\n【杀意等级】Lv.${ki.level}「${ki.title}」——${ki.quote}"
                 val (txt, tag) = Providers.chatOnce(slot,
                     listOf(ChatMessage("system", GM_PROMPT),
-                        ChatMessage("user", "为本局锻造一套全新的怪谈剧本与规则（JSON）。本局随机种子：$seed。场景类型、地点组合、规则内容都要与以往不同。")),
+                        ChatMessage("user", "为本局锻造一套全新的怪谈剧本与规则（JSON）。本局随机种子：$seed。场景类型、地点组合、规则内容都要与以往不同。\n\n【战绩情报】$stats")),
                     repo.config.rawGlobal)
                 parseJson(txt, seed, "执笔人:$tag")?.let { return@withContext it }
             } catch (_: Exception) { /* 落到程序化锻造 */ }
