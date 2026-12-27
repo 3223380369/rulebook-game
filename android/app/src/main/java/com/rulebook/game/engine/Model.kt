@@ -89,6 +89,14 @@ data class RoomView(
     val room: Room,
 )
 
+/** v2.3：当面对抗轮视图（RPS=剪刀石头布 / dice=摇骰比大小 / card=抽牌比大小） */
+data class DuelView(
+    val opponentId: String,
+    val opponentName: String,
+    val kind: String,          // rps | dice | card
+    val canPick: Boolean,
+)
+
 data class PublicState(
     val id: String,
     val title: String,
@@ -118,6 +126,8 @@ data class PublicState(
     val nAnomalyAlive: Int,
     val modelSummary: String,
     val godView: Boolean = false,           // v2.0.11：上帝视角（观战模式）
+    val duel: DuelView? = null,             // v2.3：当面对抗轮
+    val gameMode: String = "adventure",     // v2.3：玩法类型 adventure|judge|duel
     val anomalyIds: List<String> = emptyList(), // 上帝视角下直接暴露的异常者名单
 )
 

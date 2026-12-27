@@ -25,7 +25,7 @@ import com.rulebook.game.engine.Scenarios
 /** 大厅：场景选择 + 规则编辑 + 参数 + 开局（对齐网页版 lobbyView） */
 @Composable
 fun LobbyScreen(
-    onStart: (scenarioId: String, rules: List<String>, replaceMode: Boolean, corruption: String, nights: Int, difficulty: String, autoMode: Boolean, narrativeMode: Boolean) -> Unit,
+    onStart: (scenarioId: String, rules: List<String>, replaceMode: Boolean, corruption: String, nights: Int, difficulty: String, autoMode: Boolean, narrativeMode: Boolean, gameMode: String) -> Unit,
     onOpenModelPanel: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -41,6 +41,8 @@ fun LobbyScreen(
     var inspiring by remember { mutableStateOf(false) }
     var autoMode by remember { mutableStateOf(false) }
     var narrativeMode by remember { mutableStateOf(false) }
+    var gameMode by remember { mutableStateOf("adventure") }
+    var gameMode by remember { mutableStateOf("adventure") }
 
     var statsText by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
@@ -140,7 +142,27 @@ fun LobbyScreen(
         }
 
         Spacer(Modifier.height(14.dp))
-        Text("3. 异常协议参数", color = Color(0xFFE8D9D9), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text("3. 玩法类型", color = Color(0xFFE8D9D9), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text("（三种玩法独立分开）", color = AppColors.muted, fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))
+        Spacer(Modifier.height(6.dp))
+        listOf(
+            "adventure" to "灵异冒险（探索解谜）——搜房间、验规则、找漏洞逃生",
+            "judge" to "狼人杀审判（身份推理）——开局即入夜，互指认投票放逐『它』",
+            "duel" to "当面对抗（迷你博弈）——每夜与随机 AI 剪刀石头布/摇骰/翻牌",
+        ).forEach { (mode, desc) ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier
+                .fillMaxWidth().padding(vertical = 2.dp)
+                .clickable { gameMode = mode }
+                .background(if (gameMode == mode) Color(0xFF28161D) else Color(0xFF19141C),
+                    RoundedCornerShape(6.dp))
+                .padding(10.dp)) {
+                RadioButton(selected = gameMode == mode, onClick = { gameMode = mode })
+                Text(desc, color = if (gameMode == mode) Color(0xFFF2D2D2) else Color(0xFFCFC4D0),
+                    fontSize = 12.sp, lineHeight = 16.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("4. 异常协议参数", color = Color(0xFFE8D9D9), fontSize = 16.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("规则污染：", color = Color(0xFFD5CBD6), fontSize = 13.sp)
@@ -196,7 +218,7 @@ fun LobbyScreen(
         Button(
             onClick = {
                 val rules = rulesText.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                onStart(selected, rules, replaceMode, corruption, nights, difficulty, autoMode, narrativeMode)
+                onStart(selected, rules, replaceMode, corruption, nights, difficulty, autoMode, narrativeMode, gameMode)
             },
             modifier = Modifier.fillMaxWidth().height(54.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9E2626)),

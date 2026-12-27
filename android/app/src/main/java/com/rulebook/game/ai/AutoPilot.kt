@@ -76,6 +76,8 @@ class AutoPilot(
     /** 决策核心：把当前局势转成下一步 Action */
     private suspend fun decide(st: PublicState, beat: Int): Action {
         // v2.1：叙事模式下自由行动——像真人一样决定做什么，由引擎翻译执行
+        // v2.3：当面对抗模式——对决时 AI 决策出招
+        if (st.gameMode == "duel" && st.duel != null && st.duel!!.canPick) return decideDuel(st.duel!!.kind)
         if (narrative) {
             if (st.phase == "explore") return decideFree(st)
             if (st.phase == "judge") return decideVote(st)
@@ -116,6 +118,20 @@ class AutoPilot(
                 repo.config.rawGlobal)
             Action(type = "free", text = txt.take(60).ifEmpty { "我警惕地观察四周" })
         } catch (_: Exception) { Action(type = "free", text = "我警惕地观察四周") }
+    }
+
+    /** v2.3：对决出招（RPS 试模型，失败/骰牌随机） */
+    private suspend fun decideDuel(kind: String): Action {
+        if (kind != "rps") return Action(type = "duel_pick", option = kind, text = (1..6).random().toString())
+        val slot = repo.config.slots[decisionSlot] ?: return Action(type = "duel_pick", option = kind, text = listOf("rock", "paper", "scissors")[java.util.Random().nextInt(3)])
+        return try {
+            val (txt, _) = Providers.chatOnce(slot, listOf(
+                ChatMessage("system", "你在与对手玩剪刀石头布。只回答 rock、paper 或 scissors 之一。"),
+                ChatMessage("user", "出招。")), repo.config.rawGlobal)
+            val pick = txt.trim().lowercase()
+            Action(type = "duel_pick", option = kind,
+                text = if (pick in listOf("rock", "paper", "scissors")) pick else listOf("rock", "paper", "scissors")[java.util.Random().nextInt(3)])
+        } catch (_: Exception) { Action(type = "duel_pick", option = kind, text = listOf("rock", "paper", "scissors")[java.util.Random().nextInt(3)]) }
     }
 
     private suspend fun decideEvent(st: PublicState): Action {

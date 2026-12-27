@@ -98,8 +98,8 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = com.rulebook.game.ui.AppColors.bg) {
                     when (screen) {
                         "lobby" -> LobbyScreen(
-                            onStart = { sc, rules, replace, corruption, nights, difficulty, autoMode, narrative ->
-                                startGame(sc, rules, replace, corruption, nights, difficulty, autoMode, narrative)
+                            onStart = { sc, rules, replace, corruption, nights, difficulty, autoMode, narrative, gm ->
+                                startGame(sc, rules, replace, corruption, nights, difficulty, autoMode, narrative, gm)
                             },
                             onOpenModelPanel = { screen = "modelPanel" },
                             onBack = { screen = "launch" },
@@ -167,7 +167,7 @@ class MainActivity : ComponentActivity() {
 
     // ---------- 游戏 ----------
     private fun startGame(scenarioId: String, rules: List<String>, replaceMode: Boolean,
-                          corruption: String, nights: Int, difficulty: String, autoMode: Boolean = false, narrativeMode: Boolean = false) {
+                          corruption: String, nights: Int, difficulty: String, autoMode: Boolean = false, narrativeMode: Boolean = false, gameMode: String = "adventure") {
         if (replaceMode && rules.size < 3) {
             android.widget.Toast.makeText(this, "完全自定义规则时，请至少写 3 条规则（或选「保留场景基础守则」）",
                 android.widget.Toast.LENGTH_LONG).show()
@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity() {
                     "difficulty" to difficulty,
                 )
                 val built = repo.forgeScenario(System.currentTimeMillis()) // v2.0.4：执笔人随机剧本
-                val g = repo.newGame(req + ("scenario_override" to built) + ("narrative_mode" to narrativeMode))
+                val g = repo.newGame(req + ("scenario_override" to built) + ("narrative_mode" to narrativeMode) + ("game_mode" to gameMode))
                 pendingGameId = g.id
                 gameState = g.toPublic()
                 spokenLogCount = gameState?.logs?.size ?: 0

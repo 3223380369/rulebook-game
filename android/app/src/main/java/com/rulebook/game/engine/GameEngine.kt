@@ -62,6 +62,13 @@ class GameEngine(
     private val aiPlayers = mutableListOf<AiPlayer>()
 
     @Volatile var godView = false // v2.0.11：观战模式全知视角（由 AutoPilot 开启）
+    /** v2.3：玩法类型——adventure(灵异冒险/探索解谜) | judge(狼人杀审判/身份推理) | duel(当面对抗) */
+    val gameMode: String = ((req["game_mode"] as? String) ?: "adventure").let {
+        if (it in listOf("adventure", "judge", "duel")) it else "adventure"
+    }
+    private var duel: DuelView? = null
+    private var duelOpponentId: String? = null
+    private var duelKind: String = "rps"
     /** v2.1：叙事模式——引擎只持场景框架，遭遇由 GM 实时生成，角色自由行动（CaveBridge 模式） */
     @Volatile var narrativeMode = false
     private val freeActions = mutableListOf<Pair<String, String>>() // actorId -> 行动意图
@@ -146,6 +153,15 @@ class GameEngine(
             }
         }
         _directives = directiveMap
+
+        // v2.3：狼人杀审判模式——不设探索期，开局即入夜审判（身份推理为核心玩法）
+        if (gameMode == "judge") {
+            log("rule", "【玩法 · 狼人杀审判】今晚没有探索的时间——第一夜就到了。规则真假只能从彼此的言行里猜，" +
+                "每夜你必须从在场者中指认一个『它』。多言多败，沉默也可能死。")
+        } else if (gameMode == "duel") {
+            log("rule", "【玩法 · 当面对抗】『它』不满足于躲在规则后面——每夜审判前，它会随机挑一人与玩家当面对决：" +
+                "剪刀石头布 / 摇骰比大小 / 翻牌比大小。胜者得线索，败者失理智。敢不敢应战，是你的选择。")
+        }
 
         // v2.2：世界书构建（场景/房间/规则/密档条目）
         val _lore = com.rulebook.game.ai.MemorySystem.build(
@@ -257,6 +273,7 @@ class GameEngine(
                 "use_item" -> { busy = false; useItem(act.item ?: "") }
                 "speak" -> speak((act.text ?: "").trim())
                 "free" -> freeActCommit(act.text ?: "")
+                "duel_pick" -> { duelPick(act.option ?: "rps", act.text ?: "rock") }
                 "end_explore" -> endExplore()
                 "vote" -> vote(act.target ?: "skip")
                 else -> { busy = false; throw GameException("未知操作: ${act.type}") }
@@ -279,8 +296,12 @@ class GameEngine(
         }
     }
 
-    private fun explore() {
+    private suspend fun explore() {
         if (phase != "explore" || pendingEvent != null) return
+        if (gameMode == "judge") { // v2.3：狼人杀模式无探索，直接入夜审判
+            endExplore()
+            return
+        }
         if (narrativeMode) { // v2.1：叙事模式——GM 局面 + 自动收集 AI 自由行动
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
                 try {
@@ -499,6 +520,44 @@ class GameEngine(
         }
     }
 
+    private fun duelKindLabel(kind: String): String = when (kind) {
+        "rps" -> "剪刀石头布"; "dice" -> "摇骰比大小"; else -> "翻牌比大小"
+    }
+
+    /** v2.3：当面对抗结算（玩家出招 → AI 应招 → 定胜负 → 引擎记账） */
+    private fun duelPick(kind: String, playerPick: String) {
+        val oppId = duelOpponentId ?: return
+        val opp = aiPlayers.firstOrNull { it.id == oppId } ?: return
+        val aiPick = when (kind) {
+            "rps" -> listOf("rock", "paper", "scissors")[rng.nextInt(3)]
+            "dice" -> (1 + rng.nextInt(6)).toString()
+            else -> (1 + rng.nextInt(13)).toString() // card
+        }
+        val win: Boolean = when (kind) {
+            "rps" -> (playerPick == "rock" && aiPick == "scissors") ||
+                (playerPick == "scissors" && aiPick == "paper") ||
+                (playerPick == "paper" && aiPick == "rock")
+            "dice" -> (playerPick.toIntOrNull() ?: 0) > (aiPick.toIntOrNull() ?: 0)
+            else -> (playerPick.toIntOrNull() ?: 0) > (aiPick.toIntOrNull() ?: 0)
+        }
+        val draw = playerPick == aiPick
+        if (draw) {
+            san = (san + 2).coerceAtMost(maxSan)
+            log("event", "【对决·${duelKindLabel(kind)}】你与${opp.name}打成了平手，双方各怀鬼胎地退开。（SAN +2）")
+        } else if (win) {
+            san = (san + 8).coerceAtMost(maxSan)
+            clues += 1
+            log("event", "【对决·${duelKindLabel(kind)}】你出${playerPick}，${opp.name}出$aiPick——你赢了！${opp.name}不服气地别过脸。（SAN +8，线索 +1）")
+            for (p in aliveAis()) if (p.id != oppId) p.suspicion[oppId] = (p.suspicion[oppId] ?: 0.0) + 1.0
+        } else {
+            san -= 8
+            log("event", "【对决·${duelKindLabel(kind)}】你出${playerPick}，${opp.name}出$aiPick——你输了，一阵冷意钻进后颈。（SAN -8）")
+        }
+        duel = null
+        duelOpponentId = null
+        checkDeath()
+    }
+
     private suspend fun freeActCommit(text: String) {
         registerFree("me", text.take(60))
     }
@@ -584,6 +643,17 @@ class GameEngine(
         phase = "judge"
         votes.clear()
         voteReasons.clear()
+        // v2.3：当面对抗模式——审判前『它』随机挑一名幸存者与玩家对决
+        if (gameMode == "duel") {
+            val alive = aliveAis()
+            if (alive.isNotEmpty()) {
+                val opp = alive.random(rng)
+                duelKind = listOf("rps", "dice", "card").random(rng)
+                duelOpponentId = opp.id
+                duel = DuelView(opp.id, opp.name, duelKind, canPick = true)
+                log("event", "【当面对抗】『它』把${opp.name}推到你面前：${duelKindLabel(duelKind)}。应战（胜：SAN+8/线索+1，负：SAN-8）。")
+            }
+        }
         checkDeath()
     }
 
@@ -769,6 +839,7 @@ class GameEngine(
             can["end_explore"] = pendingEvent == null
         } else if (phase == "judge" && !busy) {
             can["vote"] = !votes.containsKey("player_done")
+            can["duel_pick"] = duel != null && duel!!.canPick
         }
         val roomViews = rooms.map { r ->
             val k = "$turn:${r.id}"
@@ -793,6 +864,8 @@ class GameEngine(
             modelSummary = ais.map { it.model }.distinct().sorted().joinToString(", "),
             godView = godView,
             anomalyIds = if (godView) aiPlayers.filter { it.isAnomaly }.map { it.id } else emptyList(),
+            duel = duel,
+            gameMode = gameMode,
         )
     }
 }

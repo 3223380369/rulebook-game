@@ -144,6 +144,36 @@ fun GameScreen(
                 Spacer(Modifier.height(10.dp))
             }
 
+            // v2.3：当面对抗面板
+            state.duel?.let { d ->
+                item {
+                    Column(Modifier.fillMaxWidth().background(Color(0xFF2A2136), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFFB89FD1), RoundedCornerShape(8.dp)).padding(14.dp)) {
+                        Text("当 面 对 抗 · " + (if (d.kind == "rps") "剪刀石头布" else if (d.kind == "dice") "摇骰比大小" else "翻牌比大小"),
+                            color = Color(0xFFD9B8FF), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("对手：" + d.opponentName, color = AppColors.muted, fontSize = 12.sp)
+                        Spacer(Modifier.height(8.dp))
+                        if (d.kind == "rps") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("rock" to "石头", "paper" to "布", "scissors" to "剪刀").forEach { (p, label) ->
+                                    Button(onClick = { onAction("duel_pick", mapOf("option" to d.kind, "text" to p)) },
+                                        enabled = !busy && state.can["duel_pick"] == true,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8F2424)),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text(label, fontSize = 12.sp) }
+                                }
+                            }
+                        } else {
+                            Button(onClick = { onAction("duel_pick", mapOf("option" to d.kind, "text" to (1..6).random().toString())) },
+                                enabled = !busy && state.can["duel_pick"] == true,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8F2424))) {
+                                Text(if (d.kind == "dice") "🎲 摇骰！" else "🃏 翻牌！", fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+
             // 遭遇卡
             state.pendingEvent?.let { ev ->
                 item {
