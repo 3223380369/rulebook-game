@@ -25,7 +25,7 @@ import com.rulebook.game.engine.Scenarios
 /** 大厅：场景选择 + 规则编辑 + 参数 + 开局（对齐网页版 lobbyView） */
 @Composable
 fun LobbyScreen(
-    onStart: (scenarioId: String, rules: List<String>, replaceMode: Boolean, corruption: String, nights: Int, difficulty: String, autoMode: Boolean) -> Unit,
+    onStart: (scenarioId: String, rules: List<String>, replaceMode: Boolean, corruption: String, nights: Int, difficulty: String, autoMode: Boolean, narrativeMode: Boolean) -> Unit,
     onOpenModelPanel: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -40,6 +40,7 @@ fun LobbyScreen(
     var modelStatus by remember { mutableStateOf("模型状态检测中…") }
     var inspiring by remember { mutableStateOf(false) }
     var autoMode by remember { mutableStateOf(false) }
+    var narrativeMode by remember { mutableStateOf(false) }
 
     var statsText by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
@@ -177,12 +178,18 @@ fun LobbyScreen(
                 onClick = { autoMode = !autoMode },
                 label = { Text("🤖 AI 全自动观战：给出规则后由 AI 自己探索/抉择/投票", fontSize = 11.sp) })
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(
+                selected = narrativeMode,
+                onClick = { narrativeMode = !narrativeMode },
+                label = { Text("✍ 叙事引擎：执笔人实时生成遭遇，AI 像真人一样自由行动", fontSize = 11.sp) })
+        }
         Text(if (autoMode) "观战模式说明：开局后你无需任何操作，AI 决策器替你移动、遭遇抉择（走模型推理）并投票，直到终局。可随时暂停或接管手动。" else "默认手动模式：你一步步探索与投票。",
             color = AppColors.muted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 4.dp))
         Button(
             onClick = {
                 val rules = rulesText.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                onStart(selected, rules, replaceMode, corruption, nights, difficulty, autoMode)
+                onStart(selected, rules, replaceMode, corruption, nights, difficulty, autoMode, narrativeMode)
             },
             modifier = Modifier.fillMaxWidth().height(54.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9E2626)),

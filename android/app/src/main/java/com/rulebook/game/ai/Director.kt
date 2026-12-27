@@ -1,5 +1,6 @@
 package com.rulebook.game.ai
 
+import com.rulebook.game.engine.Action
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
@@ -132,6 +133,81 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
         val user = "第 $turn 夜发生的事件要点：\n" + briefs.joinToString("\n") { "- ${it.take(70)}" }
         val txt = gen("scriptwriter", listOf(ChatMessage("system", sys), ChatMessage("user", user)))
         return txt.take(200).ifEmpty { null }
+    }
+
+    /** v2.1 跳1：GM 生成开放式局面 */
+    suspend fun gmScene(sceneFrame: String, room: String, people: String, verified: String, recent: List<String>): String? {
+        val slot = slots()["scriptwriter"] ?: return null
+        if (slot.provider == "mock") return null
+        val task = Prompts.GM_SCENE_TEMPLATE
+            .replace("{scene}", sceneFrame).replace("{room}", room)
+            .replace("{people}", people).replace("{verified}", verified).replace("{recent}", recent.takeLast(4).joinToString("；"))
+        val txt = gen("scriptwriter", listOf(ChatMessage("system", Scriptwriter.GM_PROMPT.take(200)), ChatMessage("user", task)))
+        return txt.take(200).ifEmpty { null }
+    }
+
+    /** v2.1 跳2：角色自由行动意图 */
+    suspend fun freeAct(p: com.rulebook.game.engine.AiPlayer, scene: String, rules: List<com.rulebook.game.engine.Rule>): String {
+        val slot = slots()[p.slot] ?: return ""
+        if (slot.provider == "mock") return ""
+        val task = Prompts.FREE_ACT_TEMPLATE
+            .replace("{persona}", p.persona.split("。")[0])
+            .replace("{scene}", scene.take(150))
+            .replace("{memory}", p.memory.takeLast(4).joinToString("；").ifEmpty { "（暂无）" })
+        val txt = gen(p.slot, listOf(ChatMessage("system", task), ChatMessage("user", "轮到你行动了：")))
+        return txt.take(60).ifEmpty { "" }
+    }
+
+    /** v2.1 跳2：并行收集全部 AI 的自由行动意图 */
+    suspend fun freeActBatch(players: List<com.rulebook.game.engine.AiPlayer>, scene: String, rules: List<com.rulebook.game.engine.Rule>): List<Pair<String, String>> = coroutineScope {
+        players.map { p -> async { p.id to freeAct(p, scene, rules) } }.awaitAll().filter { it.second.isNotEmpty() }
+    }
+
+    /** v2.1 跳2b：意图 → 引擎命令（解析失败由调用方启发式兜底） */
+    suspend fun parseIntent(intent: String, rooms: List<String>, items: List<String>): Action {
+        val slot = slots()["scriptwriter"]
+        if (slot != null && slot.provider != "mock") {
+            val task = Prompts.PARSE_INTENT_TEMPLATE
+                .replace("{intent}", intent)
+                .replace("{rooms}", rooms.joinToString("/"))
+                .replace("{items}", items.joinToString("/").ifEmpty { "无" })
+            val txt = gen("scriptwriter", listOf(ChatMessage("system", "只输出 JSON。"), ChatMessage("user", task)))
+            val obj = Regex("\\{.*?\\}", RegexOption.DOT_MATCHES_ALL).find(txt)?.let { org.json.JSONObject(it.value) }
+            if (obj != null) {
+                val cmd = obj.optString("cmd")
+                return when (cmd) {
+                    "move" -> Action(type = "move", room = obj.optString("room"))
+                    "explore" -> Action(type = "explore")
+                    "search" -> Action(type = "search")
+                    "use_item" -> Action(type = "use_item", item = obj.optString("item"))
+                    "speak" -> Action(type = "speak", text = obj.optString("text"))
+                    else -> Action(type = "stay")
+                }
+            }
+        }
+        return Action(type = "stay")
+    }
+
+    /** v2.1 跳3：GM 结算（叙事 + SAN delta，数值由引擎钳制） */
+    suspend fun gmResolve(scene: String, actions: List<Pair<String, String>>): Triple<String, List<Pair<String, Int>>, String?>? {
+        val slot = slots()["scriptwriter"] ?: return null
+        if (slot.provider == "mock") return null
+        val sys = "你是规则怪谈的幕后执笔人。根据局面与在场者的行动，写 120 字内的结算叙事（谁做了什么、发生了什么、谁受惊/得利）。" +
+            "同时给出 SAN 变化。只输出 JSON：" +
+            "格式示例：{'narration':'结算正文...','deltas':[{'id':'me 或 P1..P5','delta':-12到10}],'reveal_num':规则编号或null}"
+        val user = "局面：$scene\n在场者行动：\n" + actions.joinToString("\n") { "${it.first}: ${it.second.take(60)}" }
+        val txt = gen("scriptwriter", listOf(ChatMessage("system", sys), ChatMessage("user", user)))
+        val obj = Regex("\\{.*\\}", RegexOption.DOT_MATCHES_ALL).find(txt)?.let { org.json.JSONObject(it.value) } ?: return null
+        val narration = obj.optString("narration")
+        if (narration.isEmpty()) return null
+        val deltas = mutableListOf<Pair<String, Int>>()
+        val arr = obj.optJSONArray("deltas")
+        if (arr != null) for (i in 0 until arr.length()) {
+            val d = arr.getJSONObject(i)
+            deltas.add(d.optString("id") to d.optInt("delta", 0))
+        }
+        val reveal = obj.opt("reveal_num")?.toString()?.toIntOrNull()
+        return Triple(narration, deltas, reveal?.toString())
     }
 
     private fun beliefText(rules: List<com.rulebook.game.engine.Rule>, belIds: List<String>): String {

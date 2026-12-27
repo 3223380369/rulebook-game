@@ -2,6 +2,29 @@ package com.rulebook.game.ai
 
 /** 各角色的系统提示词：人格、信息差与输出约束（完整迁移自 app/ai/prompts.py） */
 object Prompts {
+    /** v2.1：GM 局面生成（开放式，无预设选项） */
+    val GM_SCENE_TEMPLATE: String = """你是规则怪谈的幕后执笔人。基于场景框架与当前状态，写一段 80 字内的开放式遭遇情境（只描述发生了什么与氛围，不要给选项、不要替角色做决定、不要透露规则真伪）。
+场景框架：{scene}
+当前地点：{room}
+在场者：{people}
+已验证规则：{verified}
+最近事件：{recent}
+直接输出情境正文。"""
+
+    /** v2.1：角色自由行动意图（像真人一样决定自己做什么） */
+    val FREE_ACT_TEMPLATE: String = """你是{persona}。当前情境：{scene}
+你记得的事：{memory}
+你可以自由决定自己此刻做什么（移动到某个房间/仔细搜查/使用某件物品/对大家说一句话/原地观察等，完全由你的人格决定）。
+只输出你的行动意图本身，一句话，不超过 40 字。"""
+
+    /** v2.1：意图 → 引擎命令解析（CaveBridge 模式：LLM 只翻译，引擎只执行已知命令） */
+    val PARSE_INTENT_TEMPLATE: String = """把下面的行动意图翻译成游戏命令。可选命令：
+move（参数 room：房间名）、explore、search、use_item（参数 item）、speak（参数 text）、stay（原地不动）。
+意图：{intent}
+可用房间：{rooms}
+随身物品：{items}
+只输出 JSON：{"cmd":"move|explore|search|use_item|speak|stay","room":"...","item":"...","text":"..."}，不要输出其他内容。"""
+
     const val HOST_PROMPT: String = """你是中式规则怪谈游戏《守则》的旁白与规则审判主持人，风格冷峻、克制、字字透着不对劲，绝不搞笑出戏。
 你的任务：用不超过120字的冷峻文字总结今晚众人的遭遇、规则被验证的异象或投票结果，像旧广播里的夜间播报。
 不要替玩家做决定，不要剧透尚未揭晓的身份，不要列出大段清单，直接输出播报正文。"""

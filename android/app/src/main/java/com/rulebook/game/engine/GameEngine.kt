@@ -3,6 +3,7 @@ package com.rulebook.game.engine
 import com.rulebook.game.ai.Director
 import com.rulebook.game.ai.SlotConfig
 import com.rulebook.game.ai.SpeakContext
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,6 +62,10 @@ class GameEngine(
     private val aiPlayers = mutableListOf<AiPlayer>()
 
     @Volatile var godView = false // v2.0.11：观战模式全知视角（由 AutoPilot 开启）
+    /** v2.1：叙事模式——引擎只持场景框架，遭遇由 GM 实时生成，角色自由行动（CaveBridge 模式） */
+    @Volatile var narrativeMode = false
+    private val freeActions = mutableListOf<Pair<String, String>>() // actorId -> 行动意图
+    private var currentSceneText: String = ""
     private var escapeRuleId: String? = null
     private var escapeHint: String? = null
     private var scriptSource: String? = null
@@ -72,6 +77,7 @@ class GameEngine(
         val base = overridden?.scenario ?: Scenarios.byId(scId)
         escapeHint = overridden?.escapeHint
         scriptSource = overridden?.source
+        narrativeMode = (req["narrative_mode"] as? Boolean) == true
         scenario = base
         title = (req["title"] as? String) ?: "${base.name}·怪谈副本"
 
@@ -222,6 +228,7 @@ class GameEngine(
                 "search" -> { busy = false; search() }
                 "use_item" -> { busy = false; useItem(act.item ?: "") }
                 "speak" -> speak((act.text ?: "").trim())
+                "free" -> freeActCommit(act.text ?: "")
                 "end_explore" -> endExplore()
                 "vote" -> vote(act.target ?: "skip")
                 else -> { busy = false; throw GameException("未知操作: ${act.type}") }
@@ -246,6 +253,34 @@ class GameEngine(
 
     private fun explore() {
         if (phase != "explore" || pendingEvent != null) return
+        if (narrativeMode) { // v2.1：叙事模式——GM 局面 + 自动收集 AI 自由行动
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                try {
+                    val people = aliveAis().joinToString("、") { "${it.name}${if (it.isAnomaly) "（异）" else ""}" }
+                    val verified = rules.filter { it.publicStatus == RuleStatus.TRUE || it.publicStatus == RuleStatus.FALSE }
+                        .joinToString("；") { "第${it.num}条已${if (it.publicStatus == RuleStatus.TRUE) "证真" else "证伪"}" }
+                    val scene = director.gmScene(scenario.background, roomName(currentRoom), people, verified, logs.takeLast(5).map { it.text.take(50) })
+                    currentSceneText = scene ?: "你在${roomName(currentRoom)}驻足，空气骤然沉了下来——有什么东西正在注视着你们。"
+                    log("event", "【局面】$currentSceneText")
+                    // AI 们像真人一样各自决定行动（并行意图）
+                    val acts = director.freeActBatch(aliveAis(), currentSceneText, rules)
+                    for ((pid, intent) in acts) {
+                        freeActions.add(pid to intent)
+                    }
+                    // AI 意图即刻翻译执行（move 类只记录叙事，不挪动全局房间——全局位置由玩家决策者决定）
+                    for ((pid, intent) in freeActions.toList()) {
+                        if (pid == "me") continue
+                        val cmd = director.parseIntent(intent, rooms.map { it.name }, inventory)
+                        when (cmd.type) {
+                            "speak" -> log("chat", cmd.text ?: intent, speaker = nameOf(pid))
+                            "search", "explore", "use_item" -> log("story", "${nameOf(pid)}决定：$intent")
+                            else -> log("story", "${nameOf(pid)}决定：$intent")
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+            return
+        }
         val k = "$turn:$currentRoom"
         if ((roomExplores[k] ?: 0) >= 2) {
             log("story", "【${roomName(currentRoom)}】这一夜能查的地方都查过了，再去其他房间看看吧，或者结束探索进入夜间审判。")
@@ -386,6 +421,52 @@ class GameEngine(
         val speeches = director.speakBatch(pool, rules, context().copy(playerSpeech = text.take(200)))
         appendAiSpeeches(speeches)
         beat += 1
+    }
+
+    /** v2.1：登记一个自由行动（观战决策者）；全员到齐后 GM 结算 */
+    private suspend fun registerFree(actor: String, text: String) {
+        freeActions.removeAll { it.first == actor }
+        freeActions.add(actor to text)
+        if (currentSceneText.isEmpty()) currentSceneText = "空气骤然沉了下来——有什么东西正在注视着你们。"
+        // v2.1.1：玩家决策者的行动即收束本轮（AI 行动已在局面生成时并行记录），避免 mock 下计数永不满足而卡死
+        if (actor == "me" || freeActions.size >= aliveAis().size + 1) {
+            // 跳3：GM 结算
+            val resolved = director.gmResolve(currentSceneText, freeActions.map { nameOf(it.first) to it.second })
+            if (resolved != null) {
+                val (narration, deltas, revealNum) = resolved
+                for ((pid, delta) in deltas) {
+                    val target = if (pid == "me") null else aiPlayers.firstOrNull { it.id == pid }
+                    if (target != null && !target.alive) continue
+                    val clamped = delta.coerceIn(-12, 10)
+                    if (pid == "me") {
+                        san = (san + clamped).coerceAtLeast(0)
+                    } else if (clamped < -6) {
+                        // AI 受重创仅表现为状态恶化（引擎不杀死 AI——由审判决定生死）
+                        aiPlayers.firstOrNull { it.id == pid }?.status = "状态恶化"
+                    }
+                }
+                revealNum?.toIntOrNull()?.let { n ->
+                    rules.firstOrNull { it.num == n }?.let { r ->
+                        r.publicStatus = if (r.isTrue) RuleStatus.TRUE else RuleStatus.FALSE
+                    }
+                }
+                log("event", "【结算】$narration")
+            } else {
+                // GM 不可用：经典兜底结算
+                log("event", "【结算】众人各自行动了一轮，夜色更深了。（执笔人暂离，引擎代笔）")
+                san -= 2
+            }
+            freeActions.clear()
+            beat += 1
+            // v2.1.1：叙事轮消耗探索次数（否则 can.explore 永真，永远进不了夜间审判）
+            val k = "$turn:$currentRoom"
+            roomExplores[k] = (roomExplores[k] ?: 0) + 1
+            checkDeath()
+        }
+    }
+
+    private suspend fun freeActCommit(text: String) {
+        registerFree("me", text.take(60))
     }
 
     // ---------- 夜间结算 + 审判阶段 ----------

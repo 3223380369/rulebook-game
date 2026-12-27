@@ -28,6 +28,7 @@ class AutoPilot(
         private set
     @Volatile var paused = false
     private var decisionSlot: String = "survivor_1"
+    @Volatile var narrative = false // v2.1：叙事模式
     private var job: Job? = null
     private val rng = Random(System.nanoTime())
 
@@ -37,7 +38,10 @@ class AutoPilot(
         paused = false
         decisionSlot = decisionSlotIn.ifEmpty { repo.config.autoDecisionSlot }
         // v2.0.11：观战 = 上帝视角（全知异常者与规则真伪）
-        try { repo.game(gameId)?.godView = true } catch (_: Throwable) {}
+        try {
+            repo.game(gameId)?.godView = true
+            repo.game(gameId)?.narrativeMode = narrative
+        } catch (_: Throwable) {}
         job = scope.launch(Dispatchers.Default) { run() }
     }
 
@@ -71,6 +75,11 @@ class AutoPilot(
 
     /** 决策核心：把当前局势转成下一步 Action */
     private suspend fun decide(st: PublicState, beat: Int): Action {
+        // v2.1：叙事模式下自由行动——像真人一样决定做什么，由引擎翻译执行
+        if (narrative) {
+            if (st.phase == "explore") return decideFree(st)
+            if (st.phase == "judge") return decideVote(st)
+        }
         return when (st.phase) {
             "explore" -> when {
                 st.pendingEvent != null -> decideEvent(st)
@@ -92,6 +101,23 @@ class AutoPilot(
     }
 
     /** 遭遇抉择：走 LLM（结合玩家已验证的规则真伪），失败落启发式 */
+    /** v2.1：自由行动意图（像真人一样活动）——LLM 生成意图，引擎 parseIntent 翻译执行 */
+    private suspend fun decideFree(st: PublicState): Action {
+        val slot = repo.config.slots[decisionSlot] ?: return Action(type = "free", text = "我原地观察四周")
+        if (slot.provider == "mock") {
+            return Action(type = "free", text = "我在${st.currentRoomName}警惕地观察四周动静")
+        }
+        val scene = st.logs.lastOrNull { it.kind == "event" && it.text.startsWith("【局面】") }?.text?.takeLast(120) ?: "${st.currentRoomName}的空气异常沉重"
+        return try {
+            val (txt, _) = Providers.chatOnce(slot,
+                listOf(
+                    ChatMessage("system", "你是规则怪谈中的求生者。根据情境像真人一样决定你此刻的行动（移动/搜查/使用物品/说话/观察）。只输出行动意图一句话。"),
+                    ChatMessage("user", "情境：$scene\n你所在：${st.currentRoomName}\n随身：${st.inventory.joinToString("/").ifEmpty { "空" }}")),
+                repo.config.rawGlobal)
+            Action(type = "free", text = txt.take(60).ifEmpty { "我警惕地观察四周" })
+        } catch (_: Exception) { Action(type = "free", text = "我警惕地观察四周") }
+    }
+
     private suspend fun decideEvent(st: PublicState): Action {
         val ev = st.pendingEvent!!
         val slot = repo.config.slots[decisionSlot] ?: return heuristicEvent(st)
