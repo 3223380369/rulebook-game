@@ -94,6 +94,10 @@ fun GameScreen(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
                             Text(if (autoState == "running") "暂停" else "继续", fontSize = 12.sp)
                         }
+                        TextButton(onClick = { onAutoControl("speed") },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                            Text("速度", fontSize = 12.sp)
+                        }
                         TextButton(onClick = { onAutoControl("stop") },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
                             Text("接管手动", fontSize = 12.sp)

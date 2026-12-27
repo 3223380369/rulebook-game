@@ -21,7 +21,7 @@ import kotlin.random.Random
 class AutoPilot(
     private val repo: AppRepository,
     private val gameId: String,
-    private val speedMs: Long = 1200,
+    @Volatile var speedMs: Long = 1200,
     private val explicitDecisionSlot: String = "",  // v2.3.2 重命名：显式传入优先，否则读全局 autoDecisionSlot
     private val onTick: (PublicState) -> Unit,
     private val onError: (String) -> Unit,

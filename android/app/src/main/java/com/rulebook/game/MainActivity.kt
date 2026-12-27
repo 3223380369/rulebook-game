@@ -118,7 +118,9 @@ class MainActivity : ComponentActivity() {
                                     },
                                     ttsEnabled = ttsEnabled,
                                     autoState = autoState,
-                                    onAutoControl = { cmd -> onAutoControl(cmd) },
+                                    onAutoControl = { cmd ->
+                                        if (cmd == "speed") cycleSpeed() else onAutoControl(cmd)
+                                    },
                                     onShareScript = { shareScript() },
                                 )
                             }
@@ -185,6 +187,8 @@ class MainActivity : ComponentActivity() {
                     "nights_to_survive" to nights,
                     "difficulty" to difficulty,
                 )
+                // v2.3.10：开局兜底自动接入——本地有模型但槽位全离线时自动绑定（修复"导入了模型却没用上"）
+                val autoBound = repo.autoBindIfUnbound()
                 val built = repo.forgeScenario(System.currentTimeMillis()) // v2.0.4：执笔人随机剧本
                 val g = repo.newGame(req + ("scenario_override" to built) + ("narrative_mode" to narrativeMode) + ("game_mode" to gameMode))
                 pendingGameId = g.id
@@ -193,6 +197,10 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     busy = false
                     screen = "game"
+                    if (autoBound != null) {
+                        android.widget.Toast.makeText(this@MainActivity,
+                            "已自动接入本机模型：$autoBound", android.widget.Toast.LENGTH_LONG).show()
+                    }
                     if (autoMode) startAutoPilot()
                 }
             } catch (e: Exception) {
@@ -205,6 +213,15 @@ class MainActivity : ComponentActivity() {
     }
 
     /** v2.0.3：全自动观战模式——AutoPilot 接管玩家角色直到终局 */
+    /** v2.3.10：观战速度三档循环（快/中/慢） */
+    private val speeds = listOf(1200L to "快", 2600L to "中", 5000L to "慢")
+    private var speedIdx = 1
+    private fun cycleSpeed() {
+        speedIdx = (speedIdx + 1) % speeds.size
+        pilot?.speedMs = speeds[speedIdx].first
+        showToast("观战速度：${speeds[speedIdx].second}（每步 ${speeds[speedIdx].first / 1000.0} 秒）")
+    }
+
     private fun startAutoPilot() {
         val gid = pendingGameId ?: return
         val repo = AppRepository.get(this)

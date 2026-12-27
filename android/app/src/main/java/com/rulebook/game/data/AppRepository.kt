@@ -210,9 +210,32 @@ class AppRepository private constructor(context: Context) {
         return try {
             val target = File(modelsDir, name)
             dest.copyTo(target, overwrite = true)
+            // v2.3.10 核心修复：导入即自动接入——把所有离线人格槽位绑定到刚导入的模型
+            // （旧版只复制文件不绑定，导致"导入了模型但游戏全程没用上"）
+            var bound = 0
+            for ((k, v) in config.slots) {
+                if (v.provider == "mock") {
+                    config.slots[k] = v.copy(provider = "android_local", ggufFile = name, model = name.removeSuffix(".gguf"))
+                    bound++
+                }
+            }
+            if (bound > 0) saveConfig()
             _tasksTick.value = System.currentTimeMillis()
             true
         } catch (_: Exception) { false }
+    }
+
+    /** v2.3.10：开局兜底自动绑定——本地有模型但全部槽位仍是离线人格时，自动接入（避免用户忘了绑定） */
+    fun autoBindIfUnbound(): String? {
+        val models = downloadedModels()
+        if (models.isEmpty()) return null
+        if (!config.slots.values.all { it.provider == "mock" }) return null
+        val biggest = models.maxByOrNull { it.mb }?.name ?: return null
+        for ((k, v) in config.slots) {
+            config.slots[k] = v.copy(provider = "android_local", ggufFile = biggest, model = biggest.removeSuffix(".gguf"))
+        }
+        saveConfig()
+        return biggest
     }
 
     fun engineOverview(): String {
