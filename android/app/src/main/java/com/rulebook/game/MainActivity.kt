@@ -219,7 +219,9 @@ class MainActivity : ComponentActivity() {
     private fun cycleSpeed() {
         speedIdx = (speedIdx + 1) % speeds.size
         pilot?.speedMs = speeds[speedIdx].first
-        showToast("观战速度：${speeds[speedIdx].second}（每步 ${speeds[speedIdx].first / 1000.0} 秒）")
+        android.widget.Toast.makeText(this,
+            "观战速度：${speeds[speedIdx].second}（每步 ${speeds[speedIdx].first / 1000.0} 秒）",
+            android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun startAutoPilot() {
