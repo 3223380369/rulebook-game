@@ -34,7 +34,10 @@ class GameEngine(
     private val difficulty: String
     var turn = 1
         private set
-    var phase = "explore"
+    var phase = "explore" // 字符串接口（UI/存档兼容）
+        private set(value) { field = value; phaseState = GamePhase.from(value) }
+    /** v2.3.9 PR-3：sealed 阶段状态（引擎内部穷尽分发的唯一事实源） */
+    var phaseState: GamePhase = GamePhase.Explore
         private set
     var busy = false
         private set

@@ -140,5 +140,23 @@ data class Action(
     val target: String? = null,
 )
 
+/** v2.3.9 PR-3：阶段状态机（sealed——when 穷尽编译期检查，PhaseHandler 蓝图第 3 步） */
+sealed class GamePhase {
+    object Explore : GamePhase()
+    object Judge : GamePhase()
+    object Ended : GamePhase()
+
+    companion object {
+        fun from(s: String): GamePhase = when (s) {
+            "explore" -> Explore
+            "judge" -> Judge
+            else -> Ended
+        }
+        fun toS(p: GamePhase): String = when (p) {
+            Explore -> "explore"; Judge -> "judge"; Ended -> "ended"
+        }
+    }
+}
+
 /** 引擎异常：由 UI 层捕获展示 */
 class GameException(message: String) : Exception(message)
