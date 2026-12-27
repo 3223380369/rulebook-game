@@ -66,9 +66,15 @@ class GameEngine(
     val gameMode: String = ((req["game_mode"] as? String) ?: "adventure").let {
         if (it in listOf("adventure", "judge", "duel")) it else "adventure"
     }
-    private var duel: DuelView? = null
-    private var duelOpponentId: String? = null
-    private var duelKind: String = "rps"
+    private var activeDuel: ActiveDuel? = null // v2.3.1：对抗事实源（原 duel/duelOpponentId/duelKind 三散装字段聚合）
+    private var duel: DuelView? = null         // v2.3.1：UI 视图快照（由 activeDuel 派生，结算时同步置空）
+
+    /** v2.3.1：对抗会话聚合状态 */
+    data class ActiveDuel(
+        val opponentId: String,
+        val opponentName: String,
+        val kind: String,
+    )
     /** v2.1：叙事模式——引擎只持场景框架，遭遇由 GM 实时生成，角色自由行动（CaveBridge 模式） */
     @Volatile var narrativeMode = false
     private val freeActions = mutableListOf<Pair<String, String>>() // actorId -> 行动意图
@@ -77,9 +83,9 @@ class GameEngine(
     private var escapeHint: String? = null
     private var scriptSource: String? = null
     private var gmRewrites = 0               // v2.0.7：执笔人已改写次数（上限 2）
-    @Volatile private var _directives: MutableMap<String, String> = mutableMapOf() // v2.2.1：异常者 GM 密令
+    private val directivesByPlayer = mutableMapOf<String, String>() // v2.3.1 重命名：异常者 GM 密令（原 _directives）
     val nightMemory = com.rulebook.game.ai.NightMemory() // v2.2：L1/L2 分层记忆
-    val lorebook: List<com.rulebook.game.ai.MemorySystem.Entry> = mutableListOf()
+    val lorebook: List<com.rulebook.game.ai.Lorebook.Entry> = mutableListOf()
 
     init {
         val scId = (req["scenario_id"] as? String) ?: "hospital"
@@ -152,7 +158,7 @@ class GameEngine(
                 }
             }
         }
-        _directives = directiveMap
+        directivesByPlayer.clear(); directivesByPlayer.putAll(directiveMap)
 
         // v2.3：狼人杀审判模式——不设探索期，开局即入夜审判（身份推理为核心玩法）
         if (gameMode == "judge") {
@@ -164,7 +170,7 @@ class GameEngine(
         }
 
         // v2.2：世界书构建（场景/房间/规则/密档条目）
-        val _lore = com.rulebook.game.ai.MemorySystem.build(
+        val _lore = com.rulebook.game.ai.Lorebook.build(
             base.name, base.background, rooms.map { Triple(it.id, it.name, it.desc) },
             rules, escapeHint, aiPlayers.filter { it.isAnomaly }.map { it.name })
         (lorebook as MutableList).clear(); (lorebook as MutableList).addAll(_lore)
@@ -224,7 +230,7 @@ class GameEngine(
             beat = beat, turn = turn, seed = seed, recentLogs = recent,
             suspects = aliveAis().filter { it.marked }.map { it.name },
             lastPlayerEvent = lastPe,
-            directives = _directives.toMap(), // v2.2.1：异常者 GM 密令
+            directives = directivesByPlayer.toMap(), // v2.2.1：异常者 GM 密令
         )
     }
 
@@ -308,7 +314,7 @@ class GameEngine(
                     val people = aliveAis().joinToString("、") { "${it.name}${if (it.isAnomaly) "（异）" else ""}" }
                     val verified = rules.filter { it.publicStatus == RuleStatus.TRUE || it.publicStatus == RuleStatus.FALSE }
                         .joinToString("；") { "第${it.num}条已${if (it.publicStatus == RuleStatus.TRUE) "证真" else "证伪"}" }
-                    val loreHits = com.rulebook.game.ai.MemorySystem.collect(lorebook, roomName(currentRoom) + " " + logs.takeLast(6).joinToString(" ") { it.text.take(40) }, godView, 6)
+                    val loreHits = com.rulebook.game.ai.Lorebook.collect(lorebook, roomName(currentRoom) + " " + logs.takeLast(6).joinToString(" ") { it.text.take(40) }, godView, 6)
                     val sceneFrame = (loreHits + listOf(scenario.tagline)).joinToString("\n")
                     // v2.2.4：向量记忆召回——历史日志中与当前情境最相关的 3 条事件
                     val idx = logs.filter { it.kind in listOf("event", "story", "vote") }.map { it.id to it.text }
@@ -526,7 +532,8 @@ class GameEngine(
 
     /** v2.3：当面对抗结算（玩家出招 → AI 应招 → 定胜负 → 引擎记账） */
     private fun duelPick(kind: String, playerPick: String) {
-        val oppId = duelOpponentId ?: return
+        val active = activeDuel ?: return
+        val oppId = active.opponentId
         val opp = aiPlayers.firstOrNull { it.id == oppId } ?: return
         val aiPick = when (kind) {
             "rps" -> listOf("rock", "paper", "scissors")[rng.nextInt(3)]
@@ -553,8 +560,8 @@ class GameEngine(
             san -= 8
             log("event", "【对决·${duelKindLabel(kind)}】你出${playerPick}，${opp.name}出$aiPick——你输了，一阵冷意钻进后颈。（SAN -8）")
         }
+        activeDuel = null
         duel = null
-        duelOpponentId = null
         checkDeath()
     }
 
@@ -648,10 +655,10 @@ class GameEngine(
             val alive = aliveAis()
             if (alive.isNotEmpty()) {
                 val opp = alive.random(rng)
-                duelKind = listOf("rps", "dice", "card").random(rng)
-                duelOpponentId = opp.id
-                duel = DuelView(opp.id, opp.name, duelKind, canPick = true)
-                log("event", "【当面对抗】『它』把${opp.name}推到你面前：${duelKindLabel(duelKind)}。应战（胜：SAN+8/线索+1，负：SAN-8）。")
+                val created = ActiveDuel(opp.id, opp.name, listOf("rps", "dice", "card")[rng.nextInt(3)])
+                activeDuel = created
+                duel = DuelView(created.opponentId, created.opponentName, created.kind, canPick = true)
+                log("event", "【当面对抗】『它』把${created.opponentName}推到你面前：${duelKindLabel(created.kind)}。应战（胜：SAN+8/线索+1，负：SAN-8）。")
             }
         }
         checkDeath()
@@ -839,7 +846,7 @@ class GameEngine(
             can["end_explore"] = pendingEvent == null
         } else if (phase == "judge" && !busy) {
             can["vote"] = !votes.containsKey("player_done")
-            can["duel_pick"] = duel != null && duel!!.canPick
+            can["duel_pick"] = activeDuel != null
         }
         val roomViews = rooms.map { r ->
             val k = "$turn:${r.id}"

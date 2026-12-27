@@ -6,7 +6,7 @@ import com.rulebook.game.engine.Rule
  *  依据研究 docs/v2.2_memory_context_research.md（SillyTavern 关键词触发/递归扫描、
  *  分层记忆 L0→L1→L2、Anthropic 上下文工程）。
  *  引擎是唯一事实源；本系统只决定"哪些事实进入本次 prompt"。 */
-object MemorySystem {
+object Lorebook {
 
     data class Entry(val keys: List<String>, val content: String, val godOnly: Boolean = false)
 
