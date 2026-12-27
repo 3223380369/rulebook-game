@@ -284,8 +284,7 @@ class MainActivity : ComponentActivity() {
             "game" -> { pilot?.stop(); autoState = null; screen = "lobby" }
             "modelPanel" -> { screen = if (gameState != null) "game" else "launch" }
             "lobby" -> { screen = "launch" }
-            else -> { pilot?.stop(); autoState = null }
-            else -> finish()
+            else -> { pilot?.stop(); autoState = null; finish() }
         }
     }
 
