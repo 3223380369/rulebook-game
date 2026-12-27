@@ -79,10 +79,7 @@ fun LobbyScreen(
         Spacer(Modifier.height(6.dp))
         Text("规则由你写下，而「它」混迹其中。", color = Color(0xFFF3E9E9), fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
-        Text(
-            "写下你心中的怪谈规则，或选用内置场景再补上几笔。多条 AI 幸存者——分别由你本地部署的不同大模型扮演——会带着各自的记忆与目的与你一同被困。你可以探索解谜验证真假规则，也可以在幸存者群像中听他们各执一词、互相指认，最后在夜间规则审判中投出那一票：活到天亮，或把「它」永远留在昨夜。",
-            color = Color(0xFFBFB4C2), fontSize = 13.sp, lineHeight = 19.sp,
-        )
+        Text("主线只有一个：活下去。每局剧本与规则由「执笔人」（一个专门的模型）随机书写——它想用规则写死所有人，但被迫在规则里留下一道门缝。找到漏洞，你就能逃出去。AI 幸存者由你本地部署的不同大模型扮演，与你一同被困：探索验证真假规则、听他们互相指认、在夜间审判投出那一票。", color = Color(0xFFBFB4C2), fontSize = 13.sp, lineHeight = 19.sp)
         Spacer(Modifier.height(14.dp))
 
         Text("1. 选择副本场景", color = Color(0xFFE8D9D9), fontSize = 16.sp, fontWeight = FontWeight.Bold)

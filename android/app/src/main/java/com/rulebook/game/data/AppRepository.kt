@@ -66,6 +66,10 @@ class AppRepository private constructor(context: Context) {
     fun saveConfig() = config.save(userCfgFile)
 
     // ---------- 游戏 ----------
+    /** v2.0.4：由执笔人动态生成剧本（LLM 真随机 / 程序化锻造兜底） */
+    suspend fun forgeScenario(seed: Long): com.rulebook.game.ai.Scriptwriter.BuiltScenario =
+        com.rulebook.game.ai.Scriptwriter.forge(this, seed)
+
     fun newGame(req: Map<String, Any?>, seed: Long? = null): GameEngine {
         val g = GameEngine(req, director, seed)
         synchronized(games) {

@@ -60,9 +60,16 @@ class GameEngine(
     private var beat = 0
     private val aiPlayers = mutableListOf<AiPlayer>()
 
+    private var escapeRuleId: String? = null
+    private var escapeHint: String? = null
+    private var scriptSource: String? = null
+
     init {
         val scId = (req["scenario_id"] as? String) ?: "hospital"
-        val base = Scenarios.byId(scId)
+        val overridden = req["scenario_override"] as? com.rulebook.game.ai.Scriptwriter.BuiltScenario
+        val base = overridden?.scenario ?: Scenarios.byId(scId)
+        escapeHint = overridden?.escapeHint
+        scriptSource = overridden?.source
         scenario = base
         title = (req["title"] as? String) ?: "${base.name}·怪谈副本"
 
@@ -111,9 +118,30 @@ class GameEngine(
         }
 
         log("system", "【$title】\n${base.background}")
-        log("rule", "第 1 夜开始。墙上的守则共有 ${rules.size} 条（其中混有被人篡改或凭空多出来的假规则）。" +
+        log("rule", "【主线：活下去。】墙上的守则共有 ${rules.size} 条（其中混有被人篡改或凭空多出来的假规则）。" +
             "你们之中混进了 $nAnomaly 个「它」。活过 $maxTurns 夜迎来黎明，或在夜间审判中放逐全部异常。" +
-            "在「探索」中验证规则真伪，在「讨论/投票」中找出异常。你的言行会影响大家对你的判断。")
+            "在「探索」中验证规则真伪，在「讨论/投票」中找出异常。你的言行会影响大家对你的判断。" +
+            "——而写规则的那个「它」有一个致命的习惯：它总会留一道门缝。找到它，你就能逃出去。")
+
+// 剧本来源播报
+        if (scriptSource != null) log("system", "（本局剧本由 ${scriptSource} 动态生成，路线完全随机。）")
+        // v2.0.4：可解性保证——至少 2 条真规则，并从真规则中指派 1 条为本局逃生漏洞（执笔人的笔缝）
+        val trueCount = rules.count { it.isTrue }
+        if (trueCount < 2) {
+            val unknowns = rules.filter { !it.isTrue }
+            for (r in unknowns.take(2 - trueCount)) {
+                val i = rules.indexOfFirst { it.id == r.id }
+                rules[i] = rules[i].copy(isTrue = true)
+            }
+        }
+        val trueIds = rules.filter { it.isTrue }.map { it.id }
+        if (trueIds.isNotEmpty()) {
+            val eid = trueIds[rng.nextInt(trueIds.size)]
+            val ei = rules.indexOfFirst { it.id == eid }
+            rules[ei] = rules[ei].copy(tags = rules[ei].tags + "escape")
+            escapeRuleId = eid
+        }
+
         log("narration", listOf(
             "头顶的灯管轻轻嗡鸣了一声，墙上的守则纸角无风自动。",
             "远处传来一声很轻的关门声。你数了数在场的人，好像哪里不对。",
@@ -174,6 +202,7 @@ class GameEngine(
             win = win, title = t, text = text,
             truths = rules.map { Triple(it.num, it.text, it.isTrue) },
             anomalies = aiPlayers.filter { it.isAnomaly }.map { it.name },
+            escapeHint = escapeHint, scriptSource = scriptSource,
         )
         log("system", "【结局·$t】$text")
     }
@@ -479,10 +508,18 @@ class GameEngine(
 
         // 下一夜或黎明结算
         if (turn >= maxTurns) {
+            // v2.0.4：若玩家已在探索中验证出逃生漏洞规则（公开确认为真）→ 触发"抓漏洞逃出"结局
+            val escapeRule = escapeRuleId?.let { rules.firstOrNull { r -> r.id == it } }
+            if (escapeRule != null && escapeRule.publicStatus == RuleStatus.TRUE) {
+                finish(true, "从执笔人的笔缝里逃了出去",
+                    "你抓住了那份守则里唯一的一线生机——第 ${escapeRule.num} 条。它本想用规则写死所有人，却不得不在规则里留下一道门缝。你从门缝里挤了出去。" +
+                        (escapeHint?.let { "\n\n【执笔人的漏洞设计揭晓】$it" } ?: ""))
+                return
+            }
             val aliveAno = aiPlayers.filter { it.isAnomaly && it.alive }.map { it.name }
             if (aliveAno.isNotEmpty()) {
                 finish(true, "惨胜：把怪物留在昨夜",
-                    "天亮了，出口终于出现。你活了下来，但回头望去，${aliveAno.joinToString("、")}站在人群里对你笑了笑——TA 跟着你一起走出了那扇门。（你撑到了黎明，但未能揪出全部异常）")
+                    "天亮了，出口终于出现。你活了下来，但回头望去，${aliveAno.joinToString("、")}站在人群里对你笑了笑——TA 跟着你一起走出了那扇门。（你撑到了黎明，但未能揪出全部异常，也始终没有找到它留在规则里的那道门缝）")
             } else {
                 finish(true, "真正的黎明", "阳光照进走廊，所有影子都在正确的位置。你靠自己的判断活到了天亮，也拆穿了这里的谎言。")
             }

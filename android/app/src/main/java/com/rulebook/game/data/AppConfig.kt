@@ -17,6 +17,7 @@ class AppConfig {
         "survivor_3" to SlotConfig(provider = "mock", model = "离线人格·老周"),
         "survivor_4" to SlotConfig(provider = "mock", model = "离线人格·苏叶"),
         "survivor_5" to SlotConfig(provider = "mock", model = "离线人格·阿凯"),
+        "scriptwriter" to SlotConfig(provider = "mock", model = "离线执笔人（程序化随机）"),
     )
 
     private val _version = MutableStateFlow(0L)

@@ -65,6 +65,8 @@ data class GameResult(
     val text: String,
     val truths: List<Triple<Int, String, Boolean>>, // num, text, isTrue
     val anomalies: List<String>,
+    val escapeHint: String? = null,   // v2.0.4：执笔人的逃生漏洞揭晓
+    val scriptSource: String? = null, // 剧本来源（执笔人模型 / 程序化锻造）
 )
 
 data class AiCardView(

@@ -250,6 +250,7 @@ object SlotNames {
         "host" to "主持人",
         "survivor_1" to "林晚", "survivor_2" to "陈默", "survivor_3" to "老周",
         "survivor_4" to "苏叶", "survivor_5" to "阿凯",
+        "scriptwriter" to "执笔人（它）",
     )
     fun name(slot: String): String = MAP[slot] ?: slot
 }

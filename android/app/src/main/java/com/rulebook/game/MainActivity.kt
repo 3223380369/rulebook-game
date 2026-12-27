@@ -183,7 +183,8 @@ class MainActivity : ComponentActivity() {
                     "nights_to_survive" to nights,
                     "difficulty" to difficulty,
                 )
-                val g = repo.newGame(req)
+                val built = repo.forgeScenario(System.currentTimeMillis()) // v2.0.4：执笔人随机剧本
+                val g = repo.newGame(req + ("scenario_override" to built))
                 pendingGameId = g.id
                 gameState = g.toPublic()
                 spokenLogCount = gameState?.logs?.size ?: 0
