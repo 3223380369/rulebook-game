@@ -1,4 +1,4 @@
-package com.rulebook.game.ai
+package com.rulebook.game.memory
 
 /** v2.3.3：轻量向量记忆召回——字符 bigram 余弦相似度（零依赖，纯 Kotlin）。
  *  在 L0 历史日志中检索与当前情境最相关的事件注入 GM prompt。（原 MemorySystem.kt 拆分） */

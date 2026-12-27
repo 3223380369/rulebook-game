@@ -1,4 +1,4 @@
-package com.rulebook.game.ai
+package com.rulebook.game.memory
 
 import com.rulebook.game.engine.Rule
 

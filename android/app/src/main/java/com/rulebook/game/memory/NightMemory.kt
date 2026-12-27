@@ -1,4 +1,4 @@
-package com.rulebook.game.ai
+package com.rulebook.game.memory
 
 /** v2.3.3：分层记忆（L0 原始日志由引擎持有；此处管理 L1 每夜纪要与 L2 战况摘要）。
  *  依据研究 docs/v2.2_memory_context_research.md（分层记忆 L0→L1→L2）。（原 MemorySystem.kt 拆分） */
