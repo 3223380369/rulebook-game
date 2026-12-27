@@ -311,6 +311,15 @@ fun GameScreen(
                         }
                         Text(p.personaShort, color = AppColors.muted, fontSize = 11.sp)
                         Text("模型：${p.model} · ${p.provider} · ${p.health}", color = Color(0xFFB89FD1), fontSize = 10.sp)
+                        // v2.0.7：贝叶斯嫌疑条——众人对 TA 的怀疑程度（超过 2.0 显红）
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
+                            Text("嫌疑 ", color = AppColors.muted, fontSize = 10.sp)
+                            Box(Modifier.width(90.dp).height(6.dp).background(Color(0xFF241B26), RoundedCornerShape(3.dp))) {
+                                Box(Modifier.fillMaxWidth((p.suspicionAvg / 5.0).toFloat().coerceIn(0f, 1f)).fillMaxHeight()
+                                    .background(if (p.suspicionAvg >= 2.0) Color(0xFFE04848) else Color(0xFFB89FD1), RoundedCornerShape(3.dp)))
+                            }
+                            Text(" ${p.suspicionAvg}", color = AppColors.muted, fontSize = 10.sp)
+                        }
                     }
                 }
                 Spacer(Modifier.height(60.dp))

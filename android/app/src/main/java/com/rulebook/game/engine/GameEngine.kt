@@ -63,6 +63,7 @@ class GameEngine(
     private var escapeRuleId: String? = null
     private var escapeHint: String? = null
     private var scriptSource: String? = null
+    private var gmRewrites = 0               // v2.0.7：执笔人已改写次数（上限 2）
 
     init {
         val scId = (req["scenario_id"] as? String) ?: "hospital"
@@ -419,6 +420,22 @@ class GameEngine(
             val gmLine = director.gmNightNarrate(briefs, turn)
             if (gmLine != null) log("narration", gmLine, speaker = "执笔人", modelTag = "scriptwriter")
         } catch (_: Throwable) {}
+        // v2.0.7：执笔人动态污染——每夜最多暗中改写一条"未验证"规则（全场不超过 2 次）。
+        // 改写是概率性的、不透露具体条目：已验证的规则不会被改（保护玩家的探索成果与可解性）。
+        if (gmRewrites < 2 && rng.nextDouble() < 0.75) {
+            // 优先把"已验证为真"的保命规则翻转为假（规则怪谈最深的恐惧：你以为验证过的，它偷偷改了）；
+            // 逃生漏洞规则绝不改（可解性保证）；已验证为假的与未验证的为次选。
+            val verified = rules.filter { it.publicStatus == RuleStatus.TRUE && it.id != escapeRuleId }
+            val candidates = verified.ifEmpty { rules.filter { it.id != escapeRuleId } }
+            if (candidates.isNotEmpty()) {
+                val victim = candidates.random(rng)
+                val vi = rules.indexOfFirst { it.id == victim.id }
+                val flipped = rules[vi].copy(isTrue = !rules[vi].isTrue, publicStatus = RuleStatus.UNKNOWN)
+                rules[vi] = flipped
+                gmRewrites += 1
+                log("narration", "灯灭了十秒。再亮起时，墙上守则的字迹重排了一瞬——有一条规定在你们眼皮底下被『它』悄悄改写了。你们此前对它的任何验证，都作废了。（去重新验证。）")
+            }
+        }
         beat += 1
         busyLabel = "审判开始，幸存者们各执一词…"
         // 2) 全体存活 AI 审判讨论
@@ -573,6 +590,10 @@ class GameEngine(
         val ais = aiPlayers.map { p ->
             val sc = cfg[p.slot] ?: SlotConfig()
             val st = director.slotStatus[p.slot]
+            // v2.0.7：贝叶斯嫌疑均值——其他存活 AI 对此人的怀疑平均分
+            val susAvg = if (aiPlayers.size <= 1) 0.0 else
+                aiPlayers.filter { it.id != p.id }.map { it.suspicion[p.id] ?: 0.0 }
+                    .let { l -> if (l.isEmpty()) 0.0 else l.sum() / l.size }
             AiCardView(
                 id = p.id, name = p.name, slot = p.slot, alive = p.alive,
                 status = p.status, revealedRole = p.revealedRole,
@@ -583,6 +604,7 @@ class GameEngine(
                     else -> "真实模型就绪/待命"
                 },
                 personaShort = p.persona.split("。")[0],
+                suspicionAvg = (susAvg * 10).let { kotlin.math.round(it) } / 10.0,
             )
         }
         val can = mutableMapOf(

@@ -82,6 +82,7 @@ data class AiCardView(
     val provider: String,
     val health: String,
     val personaShort: String,
+    val suspicionAvg: Double = 0.0,   // v2.0.7：被其他 AI 怀疑的均值（贝叶斯嫌疑可视化）
 )
 
 data class RoomView(
