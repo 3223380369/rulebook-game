@@ -32,9 +32,12 @@ fun GameScreen(
     onOpenModelPanel: () -> Unit,
     onTtsToggle: () -> Unit,
     ttsEnabled: Boolean,
+    autoState: String? = null,
+    onAutoControl: (String) -> Unit = {},
 ) {
     var filter by remember { mutableStateOf("all") }
     var speakText by remember { mutableStateOf("") }
+    val manualEnabled = autoState == null // 全自动观战时禁用手动行动，避免与决策器抢锁
 
     Column(Modifier.fillMaxSize().background(AppColors.bg)) {
         // 顶部栏
@@ -59,6 +62,25 @@ fun GameScreen(
         }
 
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            // AutoPilot 控制条
+            if (autoState != null) {
+                item {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().background(Color(0xFF241B26), RoundedCornerShape(6.dp)).padding(10.dp)) {
+                        Text(if (autoState == "running") "🤖 AI 全自动进行中…（AI 自己移动/抉择/投票）" else "⏸ 自动模式已暂停",
+                            color = AppColors.gold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { onAutoControl(if (autoState == "running") "pause" else "resume") },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                            Text(if (autoState == "running") "暂停" else "继续", fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { onAutoControl("stop") },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                            Text("接管手动", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
             // banner
             item {
                 Spacer(Modifier.height(8.dp))
@@ -155,7 +177,7 @@ fun GameScreen(
                     Box(Modifier.fillMaxWidth().padding(vertical = 2.dp)
                         .background(if (here) Color(0xFF301B24) else Color(0xFF17131A), RoundedCornerShape(5.dp))
                         .border(1.dp, if (here) AppColors.red else AppColors.border, RoundedCornerShape(5.dp))
-                        .clickable(enabled = state.can["move"] == true && !busy) {
+                        .clickable(enabled = state.can["move"] == true && !busy && manualEnabled) {
                             onAction("move", mapOf("room" to r.id))
                         }.padding(10.dp)) {
                         Column {

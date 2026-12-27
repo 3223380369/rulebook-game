@@ -1,0 +1,150 @@
+package com.rulebook.game.ai
+
+import com.rulebook.game.data.AppRepository
+import com.rulebook.game.engine.Action
+import com.rulebook.game.engine.GameException
+import com.rulebook.game.engine.PublicState
+import com.rulebook.game.engine.RuleStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.random.Random
+
+/** 全自动观战模式（AutoPilot）：玩家给出规则后，由 AI 决策器接管玩家角色，
+ *  自己移动/探索/遭遇抉择/发言/投票，直到终局。
+ *  决策策略：遭遇抉择与投票走 LLM（可由任意槽位模型驱动），失败自动落回确定性启发式；
+ *  移动/搜查走低价值启发式以节省推理次数。全程可暂停/调速。 */
+class AutoPilot(
+    private val repo: AppRepository,
+    private val gameId: String,
+    private val speedMs: Long = 1200,
+    private val decisionSlot: String = "survivor_1",   // 用哪个槽位的模型替玩家做关键决策
+    private val onTick: (PublicState) -> Unit,
+    private val onError: (String) -> Unit,
+) {
+    @Volatile var running = false
+        private set
+    @Volatile var paused = false
+    private var job: Job? = null
+    private val rng = Random(System.nanoTime())
+
+    fun start(scope: CoroutineScope) {
+        if (running) return
+        running = true
+        paused = false
+        job = scope.launch(Dispatchers.Default) { run() }
+    }
+
+    fun stop() {
+        running = false
+        job?.cancel()
+        job = null
+    }
+
+    private suspend fun run() {
+        try {
+            var beat = 0
+            while (running) {
+                if (paused) { delay(300); continue }
+                val g = repo.game(gameId) ?: throw GameException("游戏不存在")
+                val st = g.toPublic()
+                if (st.result != null) { onTick(st); break }
+                val act = decide(st, beat)
+                val newState = repo.handleAction(gameId, act)
+                onTick(newState)
+                beat++
+                if (newState.result != null) break
+                delay(speedMs)
+            }
+        } catch (e: Exception) {
+            if (running) onError("自动模式中断：${e.message?.take(100)}")
+        } finally {
+            running = false
+        }
+    }
+
+    /** 决策核心：把当前局势转成下一步 Action */
+    private suspend fun decide(st: PublicState, beat: Int): Action {
+        return when (st.phase) {
+            "explore" -> when {
+                st.pendingEvent != null -> decideEvent(st)
+                st.can["search"] == true && beat % 3 == 2 -> Action(type = "search")
+                st.can["explore"] == true -> {
+                    // 优先移动到还没探索满的房间
+                    val target = st.rooms.shuffled(rng).firstOrNull { !it.exploreFull && it.id != st.currentRoom }?.id
+                        ?: st.currentRoom
+                    if (target != st.currentRoom) {
+                        repo.handleAction(gameId, Action(type = "move", room = target))
+                        onTick(repo.game(gameId)!!.toPublic())
+                    }
+                    Action(type = "explore")
+                }
+                else -> Action(type = "end_explore")
+            }
+            "judge" -> decideVote(st)
+            else -> Action(type = "end_explore") // ended 等由外层退出
+        }
+    }
+
+    /** 遭遇抉择：走 LLM（结合玩家已验证的规则真伪），失败落启发式 */
+    private suspend fun decideEvent(st: PublicState): Action {
+        val ev = st.pendingEvent!!
+        val slot = repo.config.slots[decisionSlot] ?: return heuristicEvent(st)
+        if (slot.provider == "mock") return heuristicEvent(st)
+        val known = st.rules.filter { it.publicStatus != RuleStatus.UNKNOWN }
+            .joinToString("\n") { "第${it.num}条（已确认${if (it.publicStatus == RuleStatus.TRUE) "真" else "假"}）：${it.text.take(40)}" }
+        val unknown = st.rules.filter { it.publicStatus == RuleStatus.UNKNOWN }
+            .joinToString("\n") { "第${it.num}条（未验证）：${it.text.take(40)}" }
+        val opts = ev.options.joinToString("\n") { "${it.id}: ${it.label.take(60)}" }
+        val sys = "你是规则怪谈中的求生者。根据已知规则真伪与遭遇情境做出最优抉择。只输出 JSON：{\"option\":\"obey|defy|leave\",\"reason\":\"20字内理由\"}"
+        val user = "遭遇：${ev.title}——${ev.desc.take(150)}\n\n已确认规则：\n$known\n\n未验证规则：\n$unknown\n\n可选行动：\n$opts"
+        return try {
+            val (txt, _) = Providers.chatOnce(slot, listOf(ChatMessage("system", sys), ChatMessage("user", user)), repo.config.rawGlobal)
+            val m = Regex("\\{.*?\\}", RegexOption.DOT_MATCHES_ALL).find(txt)
+            val obj = m?.let { org.json.JSONObject(it.value) }
+            val opt = obj?.optString("option")?.lowercase()
+            if (opt in listOf("obey", "defy", "leave") && ev.options.any { it.id == opt }) {
+                Action(type = "choose", option = opt)
+            } else heuristicEvent(st)
+        } catch (_: Exception) { heuristicEvent(st) }
+    }
+
+    /** 启发式兜底：已验证真规则→遵守，假规则→反试探，未验证→保守脱离 */
+    private fun heuristicEvent(st: PublicState): Action {
+        val ev = st.pendingEvent!!
+        val rule = st.rules.firstOrNull { it.id == ev.ruleId }
+        val pick = when (rule?.publicStatus) {
+            RuleStatus.TRUE -> "obey"
+            RuleStatus.FALSE -> "defy"
+            else -> if (rng.nextDouble() < 0.55) "obey" else "leave"
+        }
+        val valid = ev.options.any { it.id == pick }
+        return Action(type = "choose", option = if (valid) pick else ev.options[0].id)
+    }
+
+    /** 审判投票：走 LLM，失败投嫌疑最大者或弃票 */
+    private suspend fun decideVote(st: PublicState): Action {
+        val alive = st.aiPlayers.filter { it.alive }
+        if (alive.isEmpty()) return Action(type = "vote", target = "skip")
+        val slot = repo.config.slots[decisionSlot] ?: return heuristicVote(alive)
+        if (slot.provider == "mock") return heuristicVote(alive)
+        val cands = alive.joinToString("\n") { "${it.id}: ${it.name}（${it.personaShort.take(24)}）" }
+        val sys = "你是规则怪谈玩家，正在夜间审判投票。只输出 JSON：{\"vote\":\"编号或skip\",\"reason\":\"20字内\"}"
+        val user = "最近记录：\n" + st.logs.takeLast(10).joinToString("\n") { l ->
+            "[${l.kind}]${l.speaker?.let { "$it:" } ?: ""}${l.text.take(80)}"
+        } + "\n\n候选人：\n$cands\n（你也是被投对象，若证据不足可 skip）"
+        return try {
+            val (txt, _) = Providers.chatOnce(slot, listOf(ChatMessage("system", sys), ChatMessage("user", user)), repo.config.rawGlobal)
+            val obj = Regex("\\{.*?\\}", RegexOption.DOT_MATCHES_ALL).find(txt)?.let { org.json.JSONObject(it.value) }
+            val vote: String? = obj?.optString("vote")?.trim()?.lowercase()
+            val valid = vote != null && (vote in alive.map { it.id } || vote == "skip")
+            if (valid && vote != null) Action(type = "vote", target = vote)
+            else heuristicVote(alive)
+        } catch (_: Exception) { heuristicVote(alive) }
+    }
+
+    private fun heuristicVote(alive: List<com.rulebook.game.engine.AiCardView>): Action =
+        Action(type = "vote", target = if (rng.nextDouble() < 0.7) alive.random(rng).id else "skip")
+}

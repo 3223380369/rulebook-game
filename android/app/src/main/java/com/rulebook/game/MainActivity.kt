@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
+import com.rulebook.game.ai.AutoPilot
 import com.rulebook.game.data.AppRepository
 import com.rulebook.game.engine.GameException
 import com.rulebook.game.engine.PublicState
@@ -34,6 +35,8 @@ class MainActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var actionError by mutableStateOf<String?>(null)
     private var ttsEnabled by mutableStateOf(false)
+    private var autoState by mutableStateOf<String?>(null)
+    private var pilot: AutoPilot? = null
 
     private var pendingGameId: String? = null
     private var tts: android.speech.tts.TextToSpeech? = null
@@ -94,8 +97,8 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = com.rulebook.game.ui.AppColors.bg) {
                     when (screen) {
                         "lobby" -> LobbyScreen(
-                            onStart = { sc, rules, replace, corruption, nights, difficulty ->
-                                startGame(sc, rules, replace, corruption, nights, difficulty)
+                            onStart = { sc, rules, replace, corruption, nights, difficulty, autoMode ->
+                                startGame(sc, rules, replace, corruption, nights, difficulty, autoMode)
                             },
                             onOpenModelPanel = { screen = "modelPanel" },
                             onBack = { screen = "launch" },
@@ -113,6 +116,8 @@ class MainActivity : ComponentActivity() {
                                         if (!ttsEnabled) try { tts?.stop() } catch (_: Throwable) {}
                                     },
                                     ttsEnabled = ttsEnabled,
+                                    autoState = autoState,
+                                    onAutoControl = { cmd -> onAutoControl(cmd) },
                                 )
                             }
                         }
@@ -160,7 +165,7 @@ class MainActivity : ComponentActivity() {
 
     // ---------- 游戏 ----------
     private fun startGame(scenarioId: String, rules: List<String>, replaceMode: Boolean,
-                          corruption: String, nights: Int, difficulty: String) {
+                          corruption: String, nights: Int, difficulty: String, autoMode: Boolean = false) {
         if (replaceMode && rules.size < 3) {
             android.widget.Toast.makeText(this, "完全自定义规则时，请至少写 3 条规则（或选「保留场景基础守则」）",
                 android.widget.Toast.LENGTH_LONG).show()
@@ -185,6 +190,7 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     busy = false
                     screen = "game"
+                    if (autoMode) startAutoPilot()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -192,6 +198,26 @@ class MainActivity : ComponentActivity() {
                     actionError = e.message
                 }
             }
+        }
+    }
+
+    /** v2.0.3：全自动观战模式——AutoPilot 接管玩家角色直到终局 */
+    private fun startAutoPilot() {
+        val gid = pendingGameId ?: return
+        val repo = AppRepository.get(this)
+        pilot?.stop()
+        pilot = AutoPilot(repo, gid, speedMs = 1200L,
+            onTick = { st -> runOnUiThread { gameState = st; busy = false } },
+            onError = { msg -> runOnUiThread { actionError = msg } })
+        autoState = "running"
+        pilot!!.start(lifecycleScope)
+    }
+
+    private fun onAutoControl(cmd: String) {
+        when (cmd) {
+            "pause" -> { pilot?.paused = true; autoState = "paused" }
+            "resume" -> { pilot?.paused = false; autoState = "running" }
+            "stop" -> { pilot?.stop(); autoState = null }
         }
     }
 
@@ -255,14 +281,16 @@ class MainActivity : ComponentActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when (screen) {
-            "game" -> { screen = "lobby" }
+            "game" -> { pilot?.stop(); autoState = null; screen = "lobby" }
             "modelPanel" -> { screen = if (gameState != null) "game" else "launch" }
             "lobby" -> { screen = "launch" }
+            else -> { pilot?.stop(); autoState = null }
             else -> finish()
         }
     }
 
     override fun onDestroy() {
+        pilot?.stop()
         try { tts?.stop(); tts?.shutdown() } catch (_: Throwable) {}
         com.rulebook.game.native.LocalModelRuntime.onTrimMemory(15)
         super.onDestroy()

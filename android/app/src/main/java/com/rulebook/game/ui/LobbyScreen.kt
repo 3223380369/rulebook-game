@@ -25,7 +25,7 @@ import com.rulebook.game.engine.Scenarios
 /** 大厅：场景选择 + 规则编辑 + 参数 + 开局（对齐网页版 lobbyView） */
 @Composable
 fun LobbyScreen(
-    onStart: (scenarioId: String, rules: List<String>, replaceMode: Boolean, corruption: String, nights: Int, difficulty: String) -> Unit,
+    onStart: (scenarioId: String, rules: List<String>, replaceMode: Boolean, corruption: String, nights: Int, difficulty: String, autoMode: Boolean) -> Unit,
     onOpenModelPanel: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -39,6 +39,7 @@ fun LobbyScreen(
     var difficulty by remember { mutableStateOf("normal") }
     var modelStatus by remember { mutableStateOf("模型状态检测中…") }
     var inspiring by remember { mutableStateOf(false) }
+    var autoMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         modelStatus = if (repo.config.allMock())
@@ -167,10 +168,18 @@ fun LobbyScreen(
         Text(modelStatus, color = AppColors.muted, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
 
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(
+                selected = autoMode,
+                onClick = { autoMode = !autoMode },
+                label = { Text("🤖 AI 全自动观战：给出规则后由 AI 自己探索/抉择/投票", fontSize = 11.sp) })
+        }
+        Text(if (autoMode) "观战模式说明：开局后你无需任何操作，AI 决策器替你移动、遭遇抉择（走模型推理）并投票，直到终局。可随时暂停或接管手动。" else "默认手动模式：你一步步探索与投票。",
+            color = AppColors.muted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 4.dp))
         Button(
             onClick = {
                 val rules = rulesText.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                onStart(selected, rules, replaceMode, corruption, nights, difficulty)
+                onStart(selected, rules, replaceMode, corruption, nights, difficulty, autoMode)
             },
             modifier = Modifier.fillMaxWidth().height(54.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9E2626)),

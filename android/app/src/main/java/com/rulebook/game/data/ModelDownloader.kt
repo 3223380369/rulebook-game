@@ -39,8 +39,9 @@ object DeviceProfile {
     data class Profile(val ramGb: Double, val cores: Int, val recommended: String)
 
     fun detect(context: Context): Profile {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val mi = android.app.ActivityManager.MemoryInfo()
-        (context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
+        if (am != null) am.getMemoryInfo(mi)
         val ramGb = (mi.totalMem / (1024.0 * 1024 * 1024)).let { (it * 10).toInt() / 10.0 }
         val cores = Runtime.getRuntime().availableProcessors()
         val recommended = when {
