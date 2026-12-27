@@ -42,7 +42,6 @@ fun LobbyScreen(
     var autoMode by remember { mutableStateOf(false) }
     var narrativeMode by remember { mutableStateOf(false) }
     var gameMode by remember { mutableStateOf("adventure") }
-    var gameMode by remember { mutableStateOf("adventure") }
 
     var statsText by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
