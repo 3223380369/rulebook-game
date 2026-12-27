@@ -289,7 +289,11 @@ class GameEngine(
                         .joinToString("；") { "第${it.num}条已${if (it.publicStatus == RuleStatus.TRUE) "证真" else "证伪"}" }
                     val loreHits = com.rulebook.game.ai.MemorySystem.collect(lorebook, roomName(currentRoom) + " " + logs.takeLast(6).joinToString(" ") { it.text.take(40) }, godView, 6)
                     val sceneFrame = (loreHits + listOf(scenario.tagline)).joinToString("\n")
-                    val scene = director.gmScene(sceneFrame, roomName(currentRoom), people, verified, logs.takeLast(5).map { it.text.take(50) })
+                    // v2.2.4：向量记忆召回——历史日志中与当前情境最相关的 3 条事件
+                    val idx = logs.filter { it.kind in listOf("event", "story", "vote") }.map { it.id to it.text }
+                    val recalled = com.rulebook.game.ai.VectorRecall.recall(idx, currentSceneText, 3)
+                        .ifEmpty { logs.takeLast(5).map { "[最近] ${it.text.take(50)}" } }
+                    val scene = director.gmScene(sceneFrame, roomName(currentRoom), people, verified, recalled)
                     currentSceneText = scene ?: "你在${roomName(currentRoom)}驻足，空气骤然沉了下来——有什么东西正在注视着你们。"
                     log("event", "【局面】$currentSceneText")
                     // AI 们像真人一样各自决定行动（并行意图）
