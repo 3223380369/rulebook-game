@@ -50,7 +50,9 @@ class GameEngine(
     var currentRoom: String = ""
         private set
     private val searched = mutableMapOf<String, Int>()        // room_id -> turn
-    private val roomExplores = mutableMapOf<String, Int>()     // "turn:room_id" -> count
+    /** v2.3.2 重命名：复合键 data class（原 "turn:room_id" 魔法字符串） */
+    data class ExploreKey(val turn: Int, val roomId: String)
+    private val roomExplores = mutableMapOf<ExploreKey, Int>() // (夜,房间) -> 已探索次数
     private val usedRuleEvents = mutableListOf<String>()
     private var pendingEvent: PendingEvent? = null
     val logs = mutableListOf<LogEntry>()
@@ -342,12 +344,11 @@ class GameEngine(
             }
             return
         }
-        val k = "$turn:$currentRoom"
-        if ((roomExplores[k] ?: 0) >= 2) {
+        if ((roomExplores[ExploreKey(turn, currentRoom)] ?: 0) >= 2) {
             log("story", "【${roomName(currentRoom)}】这一夜能查的地方都查过了，再去其他房间看看吧，或者结束探索进入夜间审判。")
             return
         }
-        roomExplores[k] = (roomExplores[k] ?: 0) + 1
+        roomExplores[ExploreKey(turn, currentRoom)] = (roomExplores[ExploreKey(turn, currentRoom)] ?: 0) + 1
         val events = RulesEngine.buildEventsForRoom(currentRoom, roomName(currentRoom), rules, rng)
         val fresh = events.filter { e -> e.ruleId == null || !usedRuleEvents.contains(e.ruleId) }
         val ev = fresh.randomOrNull(rng) ?: events.random(rng)
@@ -520,8 +521,7 @@ class GameEngine(
             freeActions.clear()
             beat += 1
             // v2.1.1：叙事轮消耗探索次数（否则 can.explore 永真，永远进不了夜间审判）
-            val k = "$turn:$currentRoom"
-            roomExplores[k] = (roomExplores[k] ?: 0) + 1
+            roomExplores[ExploreKey(turn, currentRoom)] = (roomExplores[ExploreKey(turn, currentRoom)] ?: 0) + 1
             checkDeath()
         }
     }
@@ -837,7 +837,7 @@ class GameEngine(
             "speak" to (phase == "explore" || phase == "judge"),
             "end_explore" to false, "vote" to false, "use_item" to inventory.isNotEmpty(),
         )
-        val curExplored = roomExplores["$turn:$currentRoom"] ?: 0
+        val curExplored = roomExplores[ExploreKey(turn, currentRoom)] ?: 0
         if (phase == "explore" && !busy) {
             can["move"] = true
             can["explore"] = pendingEvent == null && curExplored < 2
@@ -849,11 +849,10 @@ class GameEngine(
             can["duel_pick"] = activeDuel != null
         }
         val roomViews = rooms.map { r ->
-            val k = "$turn:${r.id}"
             r.copy(
                 searchedThisTurn = searched[r.id] == turn,
-                exploredThisTurn = (roomExplores[k] ?: 0) >= 1,
-                exploreFull = (roomExplores[k] ?: 0) >= 2,
+                exploredThisTurn = (roomExplores[ExploreKey(turn, r.id)] ?: 0) >= 1,
+                exploreFull = (roomExplores[ExploreKey(turn, r.id)] ?: 0) >= 2,
             )
         }
         return PublicState(
