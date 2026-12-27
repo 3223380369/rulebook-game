@@ -117,6 +117,8 @@ data class PublicState(
     val nAnomalyTotal: Int,
     val nAnomalyAlive: Int,
     val modelSummary: String,
+    val godView: Boolean = false,           // v2.0.11：上帝视角（观战模式）
+    val anomalyIds: List<String> = emptyList(), // 上帝视角下直接暴露的异常者名单
 )
 
 data class Action(

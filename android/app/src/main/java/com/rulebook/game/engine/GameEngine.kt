@@ -60,6 +60,7 @@ class GameEngine(
     private var beat = 0
     private val aiPlayers = mutableListOf<AiPlayer>()
 
+    @Volatile var godView = false // v2.0.11：观战模式全知视角（由 AutoPilot 开启）
     private var escapeRuleId: String? = null
     private var escapeHint: String? = null
     private var scriptSource: String? = null
@@ -659,6 +660,8 @@ class GameEngine(
             nAnomalyTotal = aiPlayers.count { it.isAnomaly },
             nAnomalyAlive = aiPlayers.count { it.isAnomaly && it.alive },
             modelSummary = ais.map { it.model }.distinct().sorted().joinToString(", "),
+            godView = godView,
+            anomalyIds = if (godView) aiPlayers.filter { it.isAnomaly }.map { it.id } else emptyList(),
         )
     }
 }

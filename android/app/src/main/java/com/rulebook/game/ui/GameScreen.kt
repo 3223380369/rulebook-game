@@ -39,6 +39,7 @@ fun GameScreen(
     var filter by remember { mutableStateOf("all") }
     var speakText by remember { mutableStateOf("") }
     val manualEnabled = autoState == null // 全自动观战时禁用手动行动，避免与决策器抢锁
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
 
     Column(Modifier.fillMaxSize().background(AppColors.bg)) {
         // 顶部栏
@@ -62,7 +63,20 @@ fun GameScreen(
             }
         }
 
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        // v2.0.11：信息流过滤前移（供自动滚动使用）
+        val shownAll = state.logs.filter { l ->
+            when (filter) {
+                "story" -> l.kind == "story" || l.kind == "event" || l.kind == "rule" || l.kind == "narration"
+                "chat" -> l.kind == "chat" && l.speaker != null
+                "vote" -> l.kind == "vote" || l.kind == "narration"
+                else -> true
+            }
+        }
+        val shownSize = shownAll.size
+        LaunchedEffect(shownSize, autoState) { // v2.0.11：观战模式信息流自动跟随最新消息
+            if (autoState != null && shownSize > 0) listState.animateScrollToItem(shownSize - 1)
+        }
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             // AutoPilot 控制条
             if (autoState != null) {
                 item {
@@ -90,6 +104,11 @@ fun GameScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("第 ${state.turn} / ${state.maxTurns} 夜", color = Color(0xFFE4C8C8), fontSize = 12.sp,
                         modifier = Modifier.background(Color(0xFF251C28), RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+                    if (state.godView) {
+                        Text("👁 上帝视角", color = Color(0xFFB89FD1), fontSize = 11.sp,
+                            modifier = Modifier.background(Color(0xFF2A2136), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp))
+                    }
                     Text(when (state.phase) {
                         "explore" -> "解谜探索"
                         "judge" -> "规则审判 · 投票"
@@ -108,8 +127,11 @@ fun GameScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("线索 ${state.clues} · 异常存活 ${state.nAnomalyAlive}/${state.nAnomalyTotal}", color = AppColors.muted, fontSize = 11.sp)
                 }
-                if (state.busyLabel.isNotEmpty()) {
-                    Text("⏳ ${state.busyLabel}", color = AppColors.gold, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                // v2.0.11：固定高度，防 busyLabel 切换导致整体布局跳动
+                Box(Modifier.fillMaxWidth().height(20.dp)) {
+                    if (state.busyLabel.isNotEmpty()) {
+                        Text("⏳ ${state.busyLabel}", color = AppColors.gold, fontSize = 12.sp, maxLines = 1)
+                    }
                 }
                 error?.let {
                     Text(it, color = AppColors.red, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
@@ -233,15 +255,8 @@ fun GameScreen(
                     }
                 }
             }
-            val shown = state.logs.filter { l ->
-                when (filter) {
-                    "story" -> l.kind == "story" || l.kind == "event" || l.kind == "rule" || l.kind == "narration"
-                    "chat" -> l.kind == "chat" && l.speaker != null
-                    "vote" -> l.kind == "vote" || l.kind == "narration"
-                    else -> true
-                }
-            }
-            items(shown) { l -> LogRow(l) }
+            val shown = shownAll
+            items(shown, key = { it.id }) { l -> LogRow(l) } // v2.0.11：稳定 key 消灭复用错位乱跳
 
             // 发言
             item {
@@ -273,23 +288,25 @@ fun GameScreen(
                 Text("墙上守则（真/假需靠行动验证）", color = AppColors.gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))
                 state.rules.forEach { r ->
-                    val bgc = when (r.publicStatus) {
+                    // v2.0.11：上帝视角下规则真假全知
+                    val effective = if (state.godView) (if (r.isTrue) RuleStatus.TRUE else RuleStatus.FALSE) else r.publicStatus
+                    val bgc = when (effective) {
                         RuleStatus.TRUE -> Color(0xFF132018)
                         RuleStatus.FALSE -> Color(0xFF241216)
                         else -> Color(0xFF17131A)
                     }
-                    val bc = when (r.publicStatus) {
+                    val bc = when (effective) {
                         RuleStatus.TRUE -> Color(0xFF4DA35E)
                         RuleStatus.FALSE -> AppColors.red
                         else -> Color(0xFF584C5E)
                     }
                     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)
                         .background(bgc, RoundedCornerShape(4.dp)).border(1.dp, bc, RoundedCornerShape(4.dp)).padding(8.dp)) {
-                        Text("${r.num}. ${r.text}" + when (r.publicStatus) {
+                        Text("${r.num}. ${r.text}" + when (effective) {
                             RuleStatus.TRUE -> "  [真]"
                             RuleStatus.FALSE -> "  [假]"
                             else -> if (r.hintTrue != null) "  （提示：更像${if (r.hintTrue == true) "真" else "假"}）" else ""
-                        }, color = if (r.publicStatus == RuleStatus.FALSE) Color(0xFFD99A9A) else Color(0xFFE6DCE8),
+                        }, color = if (effective == RuleStatus.FALSE) Color(0xFFD99A9A) else Color(0xFFE6DCE8),
                             fontSize = 12.sp, lineHeight = 17.sp)
                     }
                 }
@@ -303,12 +320,16 @@ fun GameScreen(
                         Row {
                             Text(p.name, color = if (p.alive) Color(0xFFEFE3EE) else AppColors.muted, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             Spacer(Modifier.weight(1f))
+                            // v2.0.11：上帝视角直接标记「它」
+                            val godAnomaly = state.godView && state.anomalyIds.contains(p.id)
                             Text(when {
+                                godAnomaly -> "〔它〕伪装中"
                                 p.revealedRole == "anomaly" -> "异常·已净化"
                                 p.revealedRole == "human" -> "无辜·被放逐"
                                 !p.alive -> "出局"
                                 else -> p.status
-                            }, color = if (p.alive) Color(0xFF9ED9A9) else Color(0xFFFF9B9B), fontSize = 11.sp)
+                            }, color = if (godAnomaly) Color(0xFFE04848) else if (p.alive) Color(0xFF9ED9A9) else Color(0xFFFF9B9B),
+                                fontSize = 11.sp)
                         }
                         Text(p.personaShort, color = AppColors.muted, fontSize = 11.sp)
                         Text("模型：${p.model} · ${p.provider} · ${p.health}", color = Color(0xFFB89FD1), fontSize = 10.sp)

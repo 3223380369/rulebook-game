@@ -36,6 +36,8 @@ class AutoPilot(
         running = true
         paused = false
         decisionSlot = decisionSlotIn.ifEmpty { repo.config.autoDecisionSlot }
+        // v2.0.11：观战 = 上帝视角（全知异常者与规则真伪）
+        try { repo.game(gameId)?.godView = true } catch (_: Throwable) {}
         job = scope.launch(Dispatchers.Default) { run() }
     }
 
@@ -74,12 +76,11 @@ class AutoPilot(
                 st.pendingEvent != null -> decideEvent(st)
                 st.can["search"] == true && beat % 3 == 2 -> Action(type = "search")
                 st.can["explore"] == true -> {
-                    // 优先移动到还没探索满的房间
+                    // 优先移动到还没探索满的房间（move 为中间步骤，不再单独 onTick——防 UI 重组风暴乱跳）
                     val target = st.rooms.shuffled(rng).firstOrNull { !it.exploreFull && it.id != st.currentRoom }?.id
                         ?: st.currentRoom
                     if (target != st.currentRoom) {
                         repo.handleAction(gameId, Action(type = "move", room = target))
-                        onTick(repo.game(gameId)!!.toPublic())
                     }
                     Action(type = "explore")
                 }
