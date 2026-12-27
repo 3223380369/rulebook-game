@@ -94,6 +94,18 @@ class AppRepository private constructor(context: Context) {
         } catch (_: Throwable) {}
     }
 
+    /** v2.0.10：战报档案列表（最近 n 份，倒序：文件名 to 全文） */
+    fun recentReports(n: Int = 5): List<Pair<String, String>> {
+        return try {
+            reportsDir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("battle_") }
+                ?.sortedByDescending { it.name }
+                ?.take(n)
+                ?.map { it.name.removePrefix("battle_").removeSuffix(".txt") to (it.readText() ?: "") }
+                ?: emptyList()
+        } catch (_: Throwable) { emptyList() }
+    }
+
     /** 给执笔人的战绩上下文（难度自适应的依据） */
     fun statsContext(): String {
         return try {

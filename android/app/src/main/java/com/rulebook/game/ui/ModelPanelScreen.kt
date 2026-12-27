@@ -183,6 +183,26 @@ fun ModelPanelScreen(onClose: () -> Unit) {
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
             Text("保存参数到配置", fontSize = 12.sp)
         }
+        Spacer(Modifier.height(14.dp))
+        Text("战报档案（battle_reports，执笔人下一局会读战绩情报）", color = Color(0xFFF0D6B0), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        val reports = remember(configVersion) { repo.recentReports(5) }
+        if (reports.isEmpty()) {
+            Text("还没有战报留档——打完一局后这里会出现完整的执笔人剧本档案。", color = AppColors.muted, fontSize = 11.sp)
+        }
+        reports.forEach { (name, text) ->
+            var show by remember(name) { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                .background(AppColors.panel, RoundedCornerShape(6.dp)).padding(10.dp)) {
+                Row(Modifier.clickable { show = !show }) {
+                    Text(if (show) "▾ " else "▸ ", color = AppColors.gold, fontSize = 12.sp)
+                    Text("战报 $name（${text.length} 字）", color = Color(0xFFE6DFE6), fontSize = 12.sp)
+                }
+                if (show) {
+                    Text(text, color = Color(0xFFCBBFD0), fontSize = 11.sp, lineHeight = 15.sp,
+                        modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
         Spacer(Modifier.height(30.dp))
     }
 }
