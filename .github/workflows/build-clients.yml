@@ -108,8 +108,18 @@ jobs:
           git clone --depth 1 --branch ${{ env.LLAMA_CPP_TAG }} https://github.com/ggml-org/llama.cpp android/third_party/llama.cpp
       - name: Build Debug APK (Kotlin+Compose native UI, on-device llama.cpp)
         run: |
+          set -o pipefail
           cd android
-          gradle :app:assembleDebug --no-daemon
+          gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-build.log
+      - name: Report build errors as PR annotations
+        if: failure()
+        # 构建日志重定向到 Azure blob 时部分网络环境无法直接读取；把关键错误行转成
+        # check-run annotation，PR 页面与 API 都能直接看到失败原因。
+        run: |
+          if [ -f android/gradle-build.log ]; then
+            grep -E "^(e: |FAILURE:|CMake Error|.*: error:|.*FAILED|> Task .*FAILED|Execution failed|\* What went wrong|\* Try:|Caused by:)" android/gradle-build.log \
+              | head -45 | while IFS= read -r line; do echo "::error::${line:0:600}"; done
+          fi
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
