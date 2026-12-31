@@ -61,7 +61,9 @@
 
 ### CI / 文档
 
-- 新增 `run-tests` 统一回归门禁 job（compileall、workflow YAML 校验、6 个回归脚本），三个构建/发包 job 全部 `needs: [run-tests]`。
+- 新增 `run-tests` 统一回归门禁 job（compileall、workflow YAML 校验、6 个回归脚本），三个构建/发包 job 全部 `needs: [run-tests]`；补 `pull_request` 触发让门禁真正在 PR 上生效。
+- `build-android-apk` 失败时把 gradle 关键错误行转成 check-run annotation（构建日志重定向到 Azure blob 后部分网络环境读不到），方便直接在 PR 上看失败原因。
+- **修复 CI 实机编译发现的错误**：`android/app/build.gradle.kts` 里 `java.util.Properties()` 在 Gradle Kotlin DSL 脚本中报 `Unresolved reference: util` / `load`（脚本不会自动导入 `java.util.*`）。改为标准库手写 `key=value` 解析，不依赖任何 import。
 - Release 命名从 `v1.3.0-<run_number>` 改为中性 `build-<run_number>`，不再虚标旧架构版本号。
 - README 按代码现状重写：删掉 Chaquopy/WebView 架构描述与重复章节，补「历史版本能力与当前状态」对照表、安全须知、真实目录结构与 6 个测试脚本。
 - 新增 `CHANGELOG.md`、`CONTRIBUTING.md`。
