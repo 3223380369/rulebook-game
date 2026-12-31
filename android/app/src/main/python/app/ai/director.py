@@ -94,8 +94,9 @@ class Director:
         return txt[:240] if txt else fallback
 
     async def vote(self, p: dict, candidates: list[dict], context: dict, rules: list[dict]) -> tuple[str, str]:
-        cand_str = "\n".join(f"{i + 1}. {c['name']}" for i, c in enumerate(candidates) if c["id"] != p["id"])
         alive_cands = [c for c in candidates if c["id"] != p["id"]]
+        # 编号必须取自过滤后的候选列表，否则模型看到的编号与解析索引错位
+        cand_str = "\n".join(f"{i + 1}. {c['name']}" for i, c in enumerate(alive_cands))
         task = VOTE_TASK.format(
             persona=SURVIVOR_PERSONAS.get(p["slot"], "幸存者").split("，")[0],
             belief_rules=belief_text(rules, p["beliefs"]),

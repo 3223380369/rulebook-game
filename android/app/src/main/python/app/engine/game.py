@@ -40,6 +40,9 @@ class Game:
             raw_rules = base["rules"]
         corruption_mode = req.get("corruption_mode", "mixed")
         self.rules = parse_rules(raw_rules, seed, corruption_mode)
+        if not self.rules:
+            # 自定义规则清洗后可能全被丢弃（如 replace 模式只给 "a"/"b"），回退模板保证后续可玩
+            self.rules = parse_rules(base["rules"], seed, corruption_mode)
 
         self.max_turns = max(2, min(7, int(req.get("nights_to_survive", 4))))
         self.turn = 1
@@ -179,7 +182,7 @@ class Game:
                 last_pe = l["text"]
                 break
         return {
-            "beat": self.beat, "turn": self.turn,
+            "beat": self.beat, "turn": self.turn, "seed": self.seed,
             "rules": self.rules, "recent_logs": logs_txt,
             "last_player_event": last_pe,
             "suspects": [p["name"] for p in self.alive_ais() if p["marked"]],
@@ -399,7 +402,8 @@ class Game:
                 if self.rng.random() < 0.45:
                     dmg = self.rng.randint(4, 8)
                     self.san -= dmg
-                    briefs.append(f"后半夜，你听见有人贴着门缝念第 {self.rng.choice(self.rules)['num']} 条，声音像极了【{p['name']}】的嗓音，醒来时后颈全是冷汗。（SAN -{dmg}）")
+                    rule_ref = self.rng.choice(self.rules)["num"] if self.rules else 1
+                    briefs.append(f"后半夜，你听见有人贴着门缝念第 {rule_ref} 条，声音像极了【{p['name']}】的嗓音，醒来时后颈全是冷汗。（SAN -{dmg}）")
                 else:
                     briefs.append(f"守夜人瞥见【{p['name']}】独自去了【{rm['name']}】，脚步很轻，回来时鞋底沾着暗红色的灰。")
             else:
@@ -478,10 +482,11 @@ class Game:
         if not summary_lines:
             summary_lines = ["今晚众人选择了沉默，没有人被投票出局。"]
 
-        if len(leaders) == 1 and leaders[0] != "skip":
+        # 玩家被放逐需 >=2 票且唯一最高；仅 1 票不足以放逐，落入"无人出局"分支
+        if len(leaders) == 1 and leaders[0] != "skip" and not (leaders[0] == "me" and top_n < 2):
             out_id = leaders[0]
             if out_id == "me":
-                self._log("vote", "\n".join(summary_lines) + "\n\n平票之外的最高票指向了你。他们害怕地把你推进了黑暗的里间，锁上了门……")
+                self._log("vote", "\n".join(summary_lines) + "\n\n最高票指向了你。他们害怕地把你推进了黑暗的里间，锁上了门……")
                 self._finish(False, "多数人的善意", "你成了今夜被公投出来的「异常」。门外有人哭着道歉，也有人长舒一口气。而在真正漆黑的走廊尽头，某个东西笑出了声。")
                 return
             out = next(p for p in self.ai_players if p["id"] == out_id)
@@ -516,7 +521,7 @@ class Game:
                 if self._check_death():
                     return
         else:
-            self._log("vote", "\n".join(summary_lines) + "\n\n【审判结果】出现了平票或全员弃票。灯忽然全灭了十秒，再亮起时，桌上的守则少了一角——谁也说不清算不算好事。")
+            self._log("vote", "\n".join(summary_lines) + "\n\n【审判结果】出现了平票、全员弃票，或指认你的票数不足。灯忽然全灭了十秒，再亮起时，桌上的守则少了一角——谁也说不清算不算好事。")
             self.san -= 4
             if self._check_death():
                 return

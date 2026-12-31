@@ -2,11 +2,20 @@
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
+  const TOKEN_KEY = "rulebook_token";
+  const API_TOKEN = (() => {
+    const q = new URLSearchParams(location.search).get("token");
+    if (q) { try { localStorage.setItem(TOKEN_KEY, q); } catch (_) {} }
+    return q || "";
+  })() || (() => { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (_) { return ""; } })();
   const api = async (url, method = "GET", body = null) => {
-    const opts = { method, headers: { "Content-Type": "application/json" } };
+    const headers = { "Content-Type": "application/json" };
+    if (API_TOKEN) headers["X-Rulebook-Token"] = API_TOKEN;
+    const opts = { method, headers };
     if (body !== null) opts.body = JSON.stringify(body);
     const r = await fetch(url, opts);
     const data = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error("需要访问令牌：请用启动窗口打印的带 ?token= 的地址打开，或在本机访问");
     if (!r.ok) throw new Error(data.error || ("请求失败 " + r.status));
     return data;
   };
@@ -250,7 +259,7 @@
       li.className = r.public_status === "true" ? "true" : (r.public_status === "false" ? "false" : "");
       let hint = "";
       if (r.public_status === "unknown" && r.hint_true !== null && r.hint_true !== undefined) {
-        hint = `<span class="hint-tag">直觉预感：偏${r.hint_true ? "真（较可信）" : "假（有诈）"} · 未完全证实</span>`;
+        hint = `<span class="hint-tag">直觉预感：偏${r.hint_true ? "真" : "假"} · 仅供参考，未必靠谱</span>`;
       }
       li.innerHTML = `<span class="rnum">第${r.num}条</span><span class="rtxt">${esc(r.text)}</span>${hint}`;
       ruleList.appendChild(li);

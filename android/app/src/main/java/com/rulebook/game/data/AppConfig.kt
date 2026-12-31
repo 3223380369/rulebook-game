@@ -6,19 +6,31 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 import java.io.File
+import java.util.Collections
 
 /** 应用配置（对应 android_server.py 的 CONFIG：6 槽位 + 全局参数 + JSON 持久化）
  *  v2.0.2：加入 configVersion 状态流——槽位修改后 UI 自动重组，彻底解决"点了没反应"。 */
 class AppConfig {
-    val slots: MutableMap<String, SlotConfig> = linkedMapOf(
-        "host" to SlotConfig(provider = "mock", model = "离线主持人"),
-        "survivor_1" to SlotConfig(provider = "mock", model = "离线人格·林晚"),
-        "survivor_2" to SlotConfig(provider = "mock", model = "离线人格·陈默"),
-        "survivor_3" to SlotConfig(provider = "mock", model = "离线人格·老周"),
-        "survivor_4" to SlotConfig(provider = "mock", model = "离线人格·苏叶"),
-        "survivor_5" to SlotConfig(provider = "mock", model = "离线人格·阿凯"),
-        "scriptwriter" to SlotConfig(provider = "mock", model = "离线执笔人（程序化随机）"),
+    // IO 线程（推理/下载/加载配置）与主线程（UI/保存/连电脑）会并发读写槽位。
+    // 用同步包装保留插入顺序（UI 按 host→survivor_5→scriptwriter 展示），避免
+    // ConcurrentModificationException 与丢失更新；遍历一律走 withSlots / snapshot。
+    val slots: MutableMap<String, SlotConfig> = Collections.synchronizedMap(
+        LinkedHashMap<String, SlotConfig>().apply {
+            put("host", SlotConfig(provider = "mock", model = "离线主持人"))
+            put("survivor_1", SlotConfig(provider = "mock", model = "离线人格·林晚"))
+            put("survivor_2", SlotConfig(provider = "mock", model = "离线人格·陈默"))
+            put("survivor_3", SlotConfig(provider = "mock", model = "离线人格·老周"))
+            put("survivor_4", SlotConfig(provider = "mock", model = "离线人格·苏叶"))
+            put("survivor_5", SlotConfig(provider = "mock", model = "离线人格·阿凯"))
+            put("scriptwriter", SlotConfig(provider = "mock", model = "离线执笔人（程序化随机）"))
+        }
     )
+
+    /** 在锁内读写/遍历槽位的唯一安全入口 */
+    fun <T> withSlots(block: (MutableMap<String, SlotConfig>) -> T): T = synchronized(slots) { block(slots) }
+
+    /** 取得有序快照，供 UI 遍历而不持有锁 */
+    fun snapshot(): List<Pair<String, SlotConfig>> = synchronized(slots) { slots.map { it.key to it.value } }
 
     private val _version = MutableStateFlow(0L)
     val version: StateFlow<Long> = _version
@@ -36,7 +48,7 @@ class AppConfig {
 
     /** 槽位修改的唯一入口：更新 + bump 版本（UI 收集此流自动重组） */
     fun updateSlot(slot: String, cfg: SlotConfig) {
-        slots[slot] = cfg
+        withSlots { it[slot] = cfg }
         bump()
     }
 
@@ -54,7 +66,8 @@ class AppConfig {
         }
         if (json == null) return
         val slotsJson = json.optJSONObject("slots") ?: JSONObject()
-        for (key in slots.keys) {
+        val keys = synchronized(slots) { slots.keys.toList() }
+        for (key in keys) {
             val sc = slotsJson.optJSONObject(key)
             if (sc == null) {
                 val prov = slots[key]!!.provider
@@ -86,7 +99,8 @@ class AppConfig {
             userCfg.parentFile?.mkdirs()
             val root = JSONObject()
             val slotsJson = JSONObject()
-            for ((k, v) in slots) {
+            val snap = snapshot()
+            for ((k, v) in snap) {
                 slotsJson.put(k, JSONObject()
                     .put("provider", v.provider)
                     .put("model", v.model)
@@ -105,11 +119,11 @@ class AppConfig {
     }
 
     fun offlineMode(offline: Boolean) {
-        for ((k, v) in slots) {
-            slots[k] = v.copy(provider = if (offline) "mock" else "android_local")
+        withSlots { m ->
+            for ((k, v) in m) m[k] = v.copy(provider = if (offline) "mock" else "android_local")
         }
         bump()
     }
 
-    fun allMock(): Boolean = slots.values.all { it.provider == "mock" }
+    fun allMock(): Boolean = synchronized(slots) { slots.values.all { it.provider == "mock" } }
 }

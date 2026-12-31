@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -28,6 +29,25 @@ DEFAULT_MODELS_JSON = Path(os.environ.get("RULEBOOK_MODELS_JSON", APP_DIR / "mod
 USER_MODELS_JSON = USER_DATA_DIR / "models_config.json"
 
 DEFAULT_PORT = int(os.environ.get("RULEBOOK_PORT", "8787"))
+
+# 默认只监听本机回环，避免同 WiFi 内任意设备直接读写模型配置与游戏接口。
+# 需要局域网游玩时显式设置 RULEBOOK_HOST=0.0.0.0（或 run_dev.py --lan）。
+DEFAULT_HOST = os.environ.get("RULEBOOK_HOST", "127.0.0.1").strip() or "127.0.0.1"
+LAN_MODE = DEFAULT_HOST not in ("127.0.0.1", "localhost", "::1")
+
+# 跨域来源白名单：默认空 = 不启用 CORS；需要时用 RULEBOOK_CORS_ORIGINS 逗号分隔指定
+CORS_ORIGINS = [o.strip() for o in os.environ.get("RULEBOOK_CORS_ORIGINS", "").split(",") if o.strip()]
+
+
+def _resolve_api_token() -> str:
+    """本机模式无需令牌；局域网模式强制要求令牌，未指定则自动生成并打印在启动窗口。"""
+    t = os.environ.get("RULEBOOK_TOKEN", "").strip()
+    if t:
+        return t
+    return secrets.token_urlsafe(12) if LAN_MODE else ""
+
+
+API_TOKEN = _resolve_api_token()
 
 
 def load_models_config() -> dict:

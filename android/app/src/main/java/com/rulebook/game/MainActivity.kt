@@ -157,11 +157,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connectPc(url: String) {
-        val u = if (!url.startsWith("http://") && !url.startsWith("https://")) "http://$url" else url
+        var u = url.trim()
+        if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://$u"
+        // 启动窗口打印的局域网地址形如 http://192.168.1.8:8787?token=xxxx：
+        // 把 token 转成 apiKey（chatOpenAi 会带 Authorization: Bearer），baseUrl 去掉查询串。
+        val token = try { android.net.Uri.parse(u).getQueryParameter("token") ?: "" } catch (_: Throwable) { "" }
+        val base = u.substringBefore("?").trimEnd('/') + "/v1"
         val repo = AppRepository.get(this)
-        repo.config.slots.keys.forEach { k ->
-            repo.config.slots[k] = repo.config.slots[k]!!.copy(
-                provider = "openai", baseUrl = u.trimEnd('/') + "/v1", model = "pc-model")
+        repo.config.withSlots { m ->
+            m.keys.toList().forEach { k ->
+                m[k] = m[k]!!.copy(
+                    provider = "openai", baseUrl = base,
+                    model = k,          // 用槽位名让 PC 代理精确映射到同名的 6 个模型槽位
+                    apiKey = token)
+            }
         }
         repo.saveConfig()
         screen = "lobby"
@@ -314,7 +323,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun speakNewLogs(st: PublicState) {
-        val fresh = st.logs.drop(maxOf(0, spokenLogCount - (st.logs.size - st.logs.size)))
         val newOnes = st.logs.takeLast(maxOf(0, st.logs.size - spokenLogCount))
         newOnes.filter { it.kind == "chat" || it.kind == "narration" }.takeLast(3).forEach { l ->
             try {
@@ -346,6 +354,14 @@ class MainActivity : ComponentActivity() {
             "modelPanel" -> { screen = if (gameState != null) "game" else "launch" }
             "lobby" -> { screen = "launch" }
             else -> { pilot?.stop(); autoState = null; finish() }
+        }
+    }
+
+    /** 系统内存压力回调：接到低内存信号就释放驻留模型（借鉴 PocketPal Auto Offload / MobiInfer 弹性缓存） */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            com.rulebook.game.native.LocalModelRuntime.onTrimMemory(level)
         }
     }
 

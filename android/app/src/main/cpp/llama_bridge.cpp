@@ -233,7 +233,16 @@ Java_com_rulebook_game_native_LlamaJni_nativeGenerate(
             return env->NewStringUTF("");
         }
         done += chunk;
-        if (s->cancel.load()) break;
+        bool deadline = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - t_pre0).count() > 90000;
+        if (s->cancel.load() || deadline) {  // 与 decode 同样的兜底：取消/超时即整条放弃，不拿残缺 KV 继续采样
+            LOGI("prefill aborted (cancel=%d deadline=%d)", s->cancel.load() ? 1 : 0, deadline ? 1 : 0);
+            llama_kv_cache_clear(s->ctx);
+            s->kv_prompt.clear();
+            s->kv_valid = false;
+            llama_batch_free(batch);
+            return env->NewStringUTF("");
+        }
     }
     auto t_pre1 = std::chrono::steady_clock::now();
     s->last_prefill_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t_pre1 - t_pre0).count();

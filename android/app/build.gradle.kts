@@ -4,6 +4,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// 签名信息不入库：从 android/keystore.properties 读取（见 keystore.properties.example）。
+// 未配置时 debug 构建使用 Android 默认的 debug.keystore；正式发布请在本地或 CI Secrets 中配置自己的签名。
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = java.util.Properties().apply {
+    if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
+}
+val hasCustomKeystore = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    .all { keystoreProps.getProperty(it)?.isNotBlank() == true }
+
 android {
     namespace = "com.rulebook.game"
     compileSdk = 34
@@ -20,21 +29,24 @@ android {
     }
 
     signingConfigs {
-        create("rulebook") {
-            storeFile = file("../rulebook.keystore")
-            storePassword = "rulebook2026"
-            keyAlias = "rulebook"
-            keyPassword = "rulebook2026"
+        if (hasCustomKeystore) {
+            create("rulebook") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("rulebook")
+            // 未配置自定义签名时回退 AGP 默认 debug 签名
+            if (hasCustomKeystore) signingConfig = signingConfigs.getByName("rulebook")
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("rulebook")
+            if (hasCustomKeystore) signingConfig = signingConfigs.getByName("rulebook")
         }
     }
     compileOptions {

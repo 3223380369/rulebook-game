@@ -88,6 +88,12 @@ fun LaunchScreen(
             modifier = Modifier.fillMaxWidth().height(46.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF352D42)),
         ) { Text("连接电脑游玩（手机控制电脑的大模型）") }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "填电脑端启动地址；若电脑开了局域网模式，请直接粘贴启动窗口打印的带 ?token= 的完整地址。" +
+                "电脑端需先运行 python run_dev.py --lan（或 Rulebook.exe 并设置 RULEBOOK_HOST=0.0.0.0）。",
+            color = AppColors.muted, fontSize = 11.sp, lineHeight = 16.sp,
+        )
 
         Spacer(Modifier.height(12.dp))
         OutlinedButton(

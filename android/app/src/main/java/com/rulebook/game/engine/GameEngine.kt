@@ -680,19 +680,8 @@ class GameEngine(
         // AI 投票：异常或深度怀疑玩家的 AI 可能投玩家
         val candOpts = aiPlayers.filter { it.alive }.map { Triple(it.id, it.name, it.isAnomaly) } +
             Triple("me", "你（玩家）", false)
-        val tasks = aliveAis().map { p ->
-            val susMe = p.suspicion["me"] ?: 0.0
-            if ((p.isAnomaly && rng.nextDouble() < 0.28) || (susMe >= 3 && rng.nextDouble() < 0.6)) {
-                "me" to listOf(
-                    "刚才那个试探反应太奇怪了，我怀疑你被污染了。",
-                    "大家都在守规矩，只有他一直在赌，我觉得不对劲。",
-                    "对不起，但我真觉得他从刚才起就不太像正常人了。",
-                ).random(rng)
-            } else {
-                director.vote(p, candOpts, rules, context())
-            }
-        }
-        val results = tasks // 已按顺序返回（协程内部并行）
+        // v2.3.7 抽出的投票入口，内部 async/awaitAll 真并行
+        val results = director.collectAiVotes(aliveAis(), candOpts, rules, context(), rng)
         val counts = mutableMapOf<String, MutableList<String>>()
         aliveAis().forEachIndexed { i, p ->
             val (tid, reason) = results[i]
@@ -711,10 +700,11 @@ class GameEngine(
             .map { "${nameOf(it.key)} 得 ${it.value.size} 票（${it.value.joinToString("、")}）" }
             .ifEmpty { listOf("今晚众人选择了沉默，没有人被投票出局。") }
 
-        if (leaders.size == 1 && leaders[0] != "skip") {
+        // 玩家被放逐需 >=2 票且唯一最高；仅 1 票不足以放逐，落入"无人出局"分支
+        if (leaders.size == 1 && leaders[0] != "skip" && !(leaders[0] == "me" && topN < 2)) {
             val outId = leaders[0]
             if (outId == "me") {
-                log("vote", summaryLines.joinToString("\n") + "\n\n平票之外的最高票指向了你。他们害怕地把你推进了黑暗的里间，锁上了门……")
+                log("vote", summaryLines.joinToString("\n") + "\n\n最高票指向了你。他们害怕地把你推进了黑暗的里间，锁上了门……")
                 finish(false, "多数人的善意",
                     "你成了今夜被公投出来的「异常」。门外有人哭着道歉，也有人长舒一口气。而在真正漆黑的走廊尽头，某个东西笑出了声。")
                 return
@@ -757,7 +747,7 @@ class GameEngine(
                 if (checkDeath()) return
             }
         } else {
-            log("vote", summaryLines.joinToString("\n") + "\n\n【审判结果】出现了平票或全员弃票。灯忽然全灭了十秒，再亮起时，桌上的守则少了一角——谁也说不清算不算好事。")
+            log("vote", summaryLines.joinToString("\n") + "\n\n【审判结果】出现了平票、全员弃票，或指认你的票数不足。灯忽然全灭了十秒，再亮起时，桌上的守则少了一角——谁也说不清算不算好事。")
             san -= 4
             if (checkDeath()) return
         }

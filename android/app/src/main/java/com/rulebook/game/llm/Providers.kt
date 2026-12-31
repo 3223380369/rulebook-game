@@ -52,13 +52,43 @@ object Providers {
     }
 
     /** OpenAI 兼容 chat completions（非流式，拿 choices[0].message.content） */
-    private fun chatOpenAi(slot: SlotConfig, messages: List<ChatMessage>, global: JSONObject?): Pair<String, String> {
+    private fun chatOpenAi(slot: SlotConfig, messages: List<ChatMessage>, @Suppress("UNUSED_PARAMETER") global: JSONObject?): Pair<String, String> {
         if (slot.baseUrl.isBlank()) throw LlmException("外部引擎接口地址为空")
+        var withThinking = true
+        var lastErr: LlmException? = null
+        // PocketPal 原版 LocalApiServerStore 最多 2 个在途请求，超出直接 503 不排队；
+        // MobiInfer / 其它 OpenAI 兼容服务也可能返回 429。这里在客户端退避重试。
+        repeat(5) { attempt ->
+            try {
+                return doOpenAiRequest(slot, messages, withThinking)
+            } catch (e: LlmException) {
+                lastErr = e
+                val msg = e.message ?: ""
+                when {
+                    // 引擎不支持 chat_template_kwargs 时返回 400，去掉字段再试一次
+                    withThinking && msg.startsWith("HTTP 400") -> { withThinking = false; Unit }
+                    msg.startsWith("HTTP 503") || msg.startsWith("HTTP 429") || msg.contains("server_busy") -> {
+                        try { Thread.sleep(600L * (attempt + 1)) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                        Unit
+                    }
+                    else -> throw e
+                }
+            }
+        }
+        throw lastErr ?: LlmException("外部引擎请求失败")
+    }
+
+    /** 单次 OpenAI 兼容请求；withThinking=false 用于兼容不支持 chat_template_kwargs 的引擎 */
+    private fun doOpenAiRequest(slot: SlotConfig, messages: List<ChatMessage>, withThinking: Boolean): Pair<String, String> {
         val body = JSONObject().apply {
             put("model", slot.model.ifEmpty { "local-model" })
             put("stream", false)
             put("temperature", com.rulebook.game.engine.Tunables.openaiTemperature)
             put("max_tokens", com.rulebook.game.engine.Tunables.openaiMaxTokens)
+            if (withThinking) {
+                // 关闭思考链，避免小模型把 max_tokens 全耗在 <think> 里导致空回复
+                put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+            }
             val arr = JSONArray()
             for (m in messages) {
                 if (m.role == "system") {

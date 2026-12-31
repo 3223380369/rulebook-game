@@ -101,7 +101,7 @@ class AppRepository private constructor(context: Context) {
                 ?.filter { it.isFile && it.name.startsWith("battle_") }
                 ?.sortedByDescending { it.name }
                 ?.take(n)
-                ?.map { it.name.removePrefix("battle_").removeSuffix(".txt") to (it.readText() ?: "") }
+                ?.map { it.name.removePrefix("battle_").removeSuffix(".txt") to it.readText() }
                 ?: emptyList()
         } catch (_: Throwable) { emptyList() }
     }
@@ -178,7 +178,7 @@ class AppRepository private constructor(context: Context) {
         (downloadedModels().map { it.name } + PhoneCatalog.ITEMS.map { it.ggufFile }).distinct()
 
     suspend fun probeAll(): Map<String, ProbeResult> = coroutineScope {
-        config.slots.map { (slot, sc) ->
+        config.snapshot().map { (slot, sc) ->
             async(Dispatchers.IO) { slot to com.rulebook.game.llm.Providers.probe(sc) }
         }.awaitAll().toMap()
     }
@@ -213,10 +213,12 @@ class AppRepository private constructor(context: Context) {
             // v2.3.10 核心修复：导入即自动接入——把所有离线人格槽位绑定到刚导入的模型
             // （旧版只复制文件不绑定，导致"导入了模型但游戏全程没用上"）
             var bound = 0
-            for ((k, v) in config.slots) {
-                if (v.provider == "mock") {
-                    config.slots[k] = v.copy(provider = "android_local", ggufFile = name, model = name.removeSuffix(".gguf"))
-                    bound++
+            config.withSlots { m ->
+                for ((k, v) in m) {
+                    if (v.provider == "mock") {
+                        m[k] = v.copy(provider = "android_local", ggufFile = name, model = name.removeSuffix(".gguf"))
+                        bound++
+                    }
                 }
             }
             if (bound > 0) saveConfig()
@@ -229,10 +231,12 @@ class AppRepository private constructor(context: Context) {
     fun autoBindIfUnbound(): String? {
         val models = downloadedModels()
         if (models.isEmpty()) return null
-        if (!config.slots.values.all { it.provider == "mock" }) return null
+        if (!config.snapshot().all { it.second.provider == "mock" }) return null
         val biggest = models.maxByOrNull { it.mb }?.name ?: return null
-        for ((k, v) in config.slots) {
-            config.slots[k] = v.copy(provider = "android_local", ggufFile = biggest, model = biggest.removeSuffix(".gguf"))
+        config.withSlots { m ->
+            for ((k, v) in m) {
+                m[k] = v.copy(provider = "android_local", ggufFile = biggest, model = biggest.removeSuffix(".gguf"))
+            }
         }
         saveConfig()
         return biggest

@@ -91,11 +91,6 @@ object MockBrain {
     }
 
     /** 返回 (targetId, reason)。每个角色独立随机种子，避免同回合投票完全一致。 */
-    fun mockVote(p: AiPlayer, candidates: List<Pair<String, String>>, seed: Long, turn: Int): Pair<String, String> {
-        // candidates: List<id to name>，附 isAnomalySecret 需另行传入；这里用带秘密的三元组重载
-        throw NotImplementedError("use mockVote with secrets")
-    }
-
     fun mockVote(
         p: AiPlayer,
         candidates: List<Triple<String, String, Boolean>>, // id, name, isAnomalySecret

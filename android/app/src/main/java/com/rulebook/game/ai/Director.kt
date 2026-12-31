@@ -174,7 +174,7 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
             try {
                 val (txt, _) = Providers.chatOnce(slot, listOf(
                     ChatMessage("system", "你是${p.persona.split("。")[0]}。基于下面的事件记忆与你对各人的怀疑度，写一句不超过 50 字的局势反思（你怀疑谁、为什么、下一步打算）。只输出反思正文。"),
-                    ChatMessage("user", "事件记忆：\n$memText\n\n怀疑度：$susText")), context.directives.let { null } ?: null)
+                    ChatMessage("user", "事件记忆：\n$memText\n\n怀疑度：$susText")), config.rawGlobal)
                 if (txt.isNotEmpty()) return txt.take(50)
             } catch (_: Exception) {}
         }
@@ -283,19 +283,23 @@ class Director(private val config: com.rulebook.game.data.AppConfig) {
         rules: List<com.rulebook.game.engine.Rule>,
         context: SpeakContext,
         rng: java.util.Random,
-    ): List<Pair<String, String>> {
-        return players.map { p ->
-            val susMe = p.suspicion["me"] ?: 0.0
-            if ((p.isAnomaly && rng.nextDouble() < 0.28) || (susMe >= 3 && rng.nextDouble() < 0.6)) {
-                "me" to listOf(
-                    "刚才那个试探反应太奇怪了，我怀疑你被污染了。",
-                    "大家都在守规矩，只有他一直在赌，我觉得不对劲。",
-                    "对不起，但我真觉得他从刚才起就不太像正常人了。",
-                ).let { l -> l[rng.nextInt(l.size)] }
-            } else {
-                vote(p, candidates, rules, context)
+    ): List<Pair<String, String>> = coroutineScope {
+        players.map { p ->
+            async {
+                val susMe = p.suspicion["me"] ?: 0.0
+                if ((p.isAnomaly && rng.nextDouble() < 0.28) || (susMe >= 3 && rng.nextDouble() < 0.6)) {
+                    "me" to listOf(
+                        "刚才那个试探反应太奇怪了，我怀疑你被污染了。",
+                        "大家都在守规矩，只有他一直在赌，我觉得不对劲。",
+                        "对不起，但我真觉得他从刚才起就不太像正常人了。",
+                    ).let { l -> l[rng.nextInt(l.size)] }
+                } else {
+                    // 与 PC 端口径一致：模型投票候选只给 AI，玩家不进入模型可投票列表，
+                    // 只有「异常/深度怀疑玩家」的启发式分支才会投 me
+                    vote(p, candidates.filter { it.first != "me" }, rules, context)
+                }
             }
-        }
+        }.awaitAll()
     }
 
     /** v2.3.8 PR-2：叙事回合封装（PhaseHandler 蓝图第 2 步）——GM 局面 + AI 意图收集 + 意图翻译。
