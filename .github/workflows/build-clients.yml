@@ -4,6 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
+  # PR 也必须跑门禁与 assembleDebug：否则 run-tests 只在推 main / 手动 dispatch 时才生效，
+  # 而 make-release 的 if 条件在 PR 事件下为 false，不会误发包。
+  pull_request:
+    branches: [main, master]
 
 permissions:
   contents: write
@@ -12,7 +16,39 @@ env:
   LLAMA_CPP_TAG: b4659
 
 jobs:
+  # 统一回归门禁：历史 CI 约 30% 的失败是「缺 import / 编译错误」这类本地可发现的问题。
+  # 先把 6 个 Python 回归测试与静态守卫集中跑一遍，失败就不触发构建与发包。
+  run-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyyaml
+      - name: Compile all Python sources
+        run: python -m compileall -q app packaging tests run_dev.py android/app/src/main/python
+      - name: Validate CI workflow YAML
+        run: |
+          python - <<'PY'
+          import yaml
+          d = yaml.safe_load(open('.github/workflows/build-clients.yml'))
+          assert 'run-tests' in d['jobs'], 'missing test gate'
+          print('workflow YAML OK, jobs:', ', '.join(d['jobs']))
+          PY
+      - name: Run regression suite
+        run: |
+          set -e
+          for t in smoke_test audit_regression_test bugfix_regression_test security_regression_test pc_bridge_regression_test gameplay_eng_regression_test; do
+            echo "---- tests/$t.py ----"
+            python "tests/$t.py"
+          done
+
   build-windows-exe:
+    needs: [run-tests]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,8 +59,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
-          python tests/smoke_test.py
-          python tests/audit_regression_test.py
           python -m PyInstaller rulebook.spec --clean --noconfirm
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
@@ -33,6 +67,7 @@ jobs:
           path: dist/Rulebook.exe
 
   build-android-apk:
+    needs: [run-tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +78,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+      - name: Configure release signing (optional)
+        # 未配置 Secrets 时跳过：debug 构建回退 AGP 默认 debug 签名
+        env:
+          KS_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KS_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KS_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KS_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > android/rulebook.keystore
+            echo "storeFile=../rulebook.keystore" > android/keystore.properties
+            echo "storePassword=$KS_STORE_PASSWORD" >> android/keystore.properties
+            echo "keyAlias=$KS_KEY_ALIAS" >> android/keystore.properties
+            echo "keyPassword=$KS_KEY_PASSWORD" >> android/keystore.properties
+            echo "release signing configured from Secrets"
+          else
+            echo "no signing secrets, using default debug keystore"
+          fi
       - name: Install NDK & CMake
         run: |
           SDKMANAGER=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
@@ -55,8 +108,18 @@ jobs:
           git clone --depth 1 --branch ${{ env.LLAMA_CPP_TAG }} https://github.com/ggml-org/llama.cpp android/third_party/llama.cpp
       - name: Build Debug APK (Kotlin+Compose native UI, on-device llama.cpp)
         run: |
+          set -o pipefail
           cd android
-          gradle :app:assembleDebug --no-daemon
+          gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-build.log
+      - name: Report build errors as PR annotations
+        if: failure()
+        # 构建日志重定向到 Azure blob 时部分网络环境无法直接读取；把关键错误行转成
+        # check-run annotation，PR 页面与 API 都能直接看到失败原因。
+        run: |
+          if [ -f android/gradle-build.log ]; then
+            grep -E "^(e: |FAILURE:|CMake Error|.*: error:|.*FAILED|> Task .*FAILED|Execution failed|\* What went wrong|\* Try:|Caused by:)" android/gradle-build.log \
+              | head -45 | while IFS= read -r line; do echo "::error::${line:0:600}"; done
+          fi
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -66,7 +129,7 @@ jobs:
   make-release:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    needs: [build-windows-exe, build-android-apk]
+    needs: [run-tests, build-windows-exe, build-android-apk]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -81,8 +144,9 @@ jobs:
           PY
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.0-${{ github.run_number }}
-          name: 诡夜守则 v1.3.0 构建包 (#${{ github.run_number }})
+          # 中性的构建号命名：v1.3.0 是旧 Chaquopy/WebView 架构的历史版本号，继续沿用会误导
+          tag_name: build-${{ github.run_number }}
+          name: 诡夜守则 构建包 #${{ github.run_number }}
           files: |
             Rulebook-Windows.zip
             Rulebook-Android.apk

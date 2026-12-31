@@ -31,6 +31,7 @@ object RulesEngine {
         Triple("半明半灭的灯管", "头顶的灯管开始以固定的频率闪烁，周围所有人的影子都慢了半拍。", "light"),
         Triple("玻璃上的哈气", "身边的玻璃表面慢慢浮起一层白雾，雾里像是有人在另一边写字。", "mirror"),
         Triple("门口的停顿声", "门外传来拖沓的脚步声，停在了你所在的门口，接着是敲门声。", "knock"),
+        Triple("不该打开的门", "面前那扇门的门缝里透出本不该有的光，门把手正缓慢地自己往下压。", "door"),
         Triple("擦肩而过的制服", "一个穿着制服的工作人员迎面走来，帽檐压得很低，目光直直落在你身上。", "uniform"),
         Triple("门缝下的纸条", "一张折得整整齐齐的纸条从门缝塞了进来，纸上只有几行字。", "rule_paper"),
         Triple("熟悉的广播声", "头顶的喇叭忽然响了，播报员念出了一段与平时完全不同的提示。", "broadcast"),
@@ -40,6 +41,32 @@ object RulesEngine {
         Triple("身后的脚步声", "你往前走，身后的脚步声也跟着往前走；你停下，它却还多走了一步。", "run"),
         Triple("亮起的屏幕", "桌上早已关机的屏幕忽然自己亮了，画面里正是此刻的这个房间。", "camera"),
     )
+
+    /** 规则完全没有可匹配标签时的中性过渡：不强行塞具体道具，避免与规则原文冲突 */
+    val GENERIC_EVENT = "守则浮上心头" to "四周忽然安静下来，像有什么在等你做出判断。"
+
+    /** 「它」篡改规则时偏好的诱导性/绝对化措辞 */
+    private val CORRUPTION_CUES = listOf("可以相信", "绝对安全", "很安全", "一定", "务必", "必须", "请相信", "放心",
+        "可以", "随便", "尽管", "大胆", "不用", "没关系", "欢迎", "主动", "握", "回答", "大声")
+
+    /** 保护性/禁忌措辞：这类规则更可能是真的，被篡改的权重更低 */
+    private val PROTECTIVE_CUES = listOf("不要", "不能", "禁止", "切勿", "千万别", "绝不", "不得", "别", "勿", "严禁",
+        "立刻远离", "关掉", "闭气", "远离")
+
+    private fun corruptionWeights(texts: List<String>): List<Double> = texts.map { t ->
+        var w = 1.0
+        if (CORRUPTION_CUES.any { t.contains(it) }) w += 1.8
+        if (PROTECTIVE_CUES.any { t.contains(it) }) w *= 0.35
+        w
+    }
+
+    /** 按权重无放回抽样（Efraimidis-Spirakis 键：u^(1/w)），与 PC 端算法一致 */
+    private fun weightedSample(rng: Random, weights: List<Double>, k: Int): Set<Int> {
+        if (k <= 0) return emptySet()
+        return weights.mapIndexed { i, w -> (Math.pow(rng.nextDouble(), 1.0 / w) to i) }
+            .sortedByDescending { it.first }
+            .take(k).map { it.second }.toSet()
+    }
 
     private val POSITIVE_CUES = listOf("可以", "必须", "务必", "一定", "请", "应该", "要", "才能", "可以相信")
     private val NEGATIVE_CUES = listOf("不要", "不能", "禁止", "切勿", "千万别", "绝不", "不得", "别", "勿", "严禁")
@@ -64,11 +91,8 @@ object RulesEngine {
         if (corruptionMode == "mixed" && total >= 4) {
             nFalse = maxOf(1, minOf(total - 2, Math.round(total * 0.33).toInt()))
         }
-        val falseIdx = if (nFalse > 0) {
-            val idx = mutableSetOf<Int>()
-            while (idx.size < nFalse) idx.add(rng.nextInt(total))
-            idx
-        } else mutableSetOf()
+        // 语义感知的加权抽样：假规则优先落在诱导性措辞上，但保留随机性
+        val falseIdx = weightedSample(rng, corruptionWeights(cleaned), nFalse)
 
         val rules = mutableListOf<Rule>()
         for ((i, text) in cleaned.withIndex()) {
@@ -94,10 +118,12 @@ object RulesEngine {
         pool.shuffle(rng)
         val events = mutableListOf<PendingEvent>()
         for (r in pool.take(4)) {
-            val tag = r.tags.first()
-            val tpl = FALLBACK_EVENTS.firstOrNull { it.third == tag } ?: FALLBACK_EVENTS[0]
-            val title = "$roomName·${tpl.first}"
-            val desc = "${tpl.second} 这时你脑中闪过了那条规则——「${r.text}」。"
+            // 取第一个能挂上事件模板的标签；全无则中性过渡，不再无条件回落「走廊里的呼唤」
+            val tpl = r.tags.firstNotNullOfOrNull { tag -> FALLBACK_EVENTS.firstOrNull { it.third == tag } }
+            val tplTitle = tpl?.first ?: GENERIC_EVENT.first
+            val tplDesc = tpl?.second ?: GENERIC_EVENT.second
+            val title = "$roomName·$tplTitle"
+            val desc = "$tplDesc 这时你脑中闪过了那条规则——「${r.text}」。"
             events.add(PendingEvent(title, desc, r.id, makeOptions(r, rng)))
         }
         if (events.isEmpty()) {
@@ -158,12 +184,14 @@ object RulesEngine {
             return Outcome(2, RuleStatus.FALSE, true, false, null,
                 "你偏不照做！下一秒，规则对应的陷阱扑了个空——第 ${rule.num} 条果然是【假规则】！你看穿了它的诱饵，还从陷阱余烬里捡起了一页线索。（SAN +2）")
         }
-        // leave
-        val hint = if (rule.isTrue)
-            "你退开时，余光瞥见遵守这条规则的方向似乎干净许多——它更可能是真的（未完全确认）。"
+        // leave：不给确定性答案，只给带噪声的模糊倾向（约 72% 方向正确）
+        val accurate = rng.nextDouble() < 0.72
+        val shownTrue = if (accurate) rule.isTrue else !rule.isTrue
+        val hint = if (shownTrue)
+            "你退开时，余光瞥见遵守这条规则的方向似乎干净许多——它更可能是真的"
         else
-            "你退开时，听见原本站立的位置传来指甲刮擦声——这条规则透着古怪，很可能是假的（未完全确认）。"
-        return Outcome(-2, null, false, false, rule.isTrue, "你选择不拿性命做实验，安静退到一边。$hint（SAN -2）")
+            "你退开时，听见原本站立的位置传来指甲刮擦声——这条规则透着古怪，很可能是假的"
+        return Outcome(-2, null, false, false, shownTrue, "你选择不拿性命做实验，安静退到一边。$hint（只是预感，未必靠谱；SAN -2）")
     }
 
     /** 从文本中提取「第N条」引用 */

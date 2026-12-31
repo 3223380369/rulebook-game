@@ -134,7 +134,7 @@ fun ModelPanelScreen(onClose: () -> Unit) {
         Button(onClick = {
             scope.launch {
                 val base = engineUrl.trim()
-                repo.config.slots.keys.forEach { k ->
+                repo.config.snapshot().map { it.first }.forEach { k ->
                     repo.config.updateSlot(k, repo.config.slots[k]!!.copy(
                         provider = "openai", baseUrl = base, apiKey = engineKey, model = "local-model"))
                 }
@@ -156,7 +156,7 @@ fun ModelPanelScreen(onClose: () -> Unit) {
         Text("角色与模型绑定（provider / 模型 / 地址逐槽位自由配置）",
             color = Color(0xFFF0D6B0), fontWeight = FontWeight.Bold, fontSize = 14.sp)
         val allGguf = repo.allGgufNames()
-        repo.config.slots.forEach { (slot, sc) ->
+        repo.config.snapshot().forEach { (slot, sc) ->
             Spacer(Modifier.height(6.dp))
             SlotEditorCard(slot, sc, allGguf, repo)
         }

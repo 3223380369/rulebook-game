@@ -494,7 +494,8 @@ class Handler(BaseHTTPRequestHandler):
                     GAMES[g.id] = g
                     GAME_LOCKS[g.id] = threading.RLock()
                     if len(GAMES) > 20:
-                        for old_id in sorted(list(GAMES.keys()), key=lambda k: GAMES[k].seed)[:5]:
+                        # dict 插入序即创建序；seed 是随机数，不能当年龄用
+                        for old_id in list(GAMES.keys())[:5]:
                             GAMES.pop(old_id, None)
                             GAME_LOCKS.pop(old_id, None)
                 return self._send_json(g.to_public())

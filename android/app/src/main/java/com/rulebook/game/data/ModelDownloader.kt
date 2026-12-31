@@ -193,7 +193,7 @@ object ModelDownloader {
                 }
                 val prov = if (provider == "mock") "mock" else "android_local"
                 var i = 0
-                for ((k, _) in repo.config.slots) {
+                for ((k, _) in repo.config.snapshot()) {
                     var fname = have[i % have.size]
                     if (k == "host" || k == "survivor_2") fname = largerFirst[0]
                     repo.config.slots[k] = repo.config.slots[k]!!.copy(

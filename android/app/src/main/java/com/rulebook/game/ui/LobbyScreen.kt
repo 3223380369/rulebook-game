@@ -47,7 +47,7 @@ fun LobbyScreen(
     LaunchedEffect(Unit) {
         modelStatus = if (repo.config.allMock())
             "当前模式：纯离线人格（未加载本地大模型，游戏完整可玩）"
-        else "本地模型连接：${repo.config.slots.count { it.value.provider != "mock" }}/7 个槽位已配置"
+        else "本地模型连接：${repo.config.snapshot().count { it.second.provider != "mock" }}/7 个槽位已配置"
         statsText = repo.statsContext() // v2.0.10：执笔人战绩档案上大厅
     }
 

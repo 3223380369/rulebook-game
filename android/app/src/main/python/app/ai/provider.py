@@ -246,7 +246,6 @@ async def probe_provider(slot_cfg: dict, global_cfg: dict) -> dict[str, Any]:
 async def probe_slots(cfg: dict) -> dict[str, dict]:
     """按引擎端点去重合并探测：多个角色绑定同一个 PocketPal/MobiInfer 时只发 1 次 /models 请求。"""
     keys = list(cfg["slots"].keys())
-    cache: dict[tuple, Any] = {}
     tasks = {}
     for k, sc in cfg["slots"].items():
         prov = sc.get("provider")
@@ -258,7 +257,6 @@ async def probe_slots(cfg: dict) -> dict[str, dict]:
             dk = (prov, k, sc.get("gguf_file", ""))
         if dk not in tasks:
             tasks[dk] = probe_provider(sc, cfg)
-        cache.setdefault(dk, dk)
     dkeys = list(tasks.keys())
     results = await asyncio.gather(*(tasks[dk] for dk in dkeys))
     by_dk = dict(zip(dkeys, results))

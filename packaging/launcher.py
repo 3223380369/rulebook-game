@@ -14,7 +14,7 @@ BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.paren
 sys.path.insert(0, str(BUNDLE_DIR))
 
 import uvicorn
-from app.config import DEFAULT_PORT
+from app.config import DEFAULT_PORT, DEFAULT_HOST, API_TOKEN, LAN_MODE
 
 
 def lan_ip() -> str:
@@ -69,7 +69,12 @@ def main():
     if reuse:
         print("  检测到游戏服务已在运行，将直接为你打开游戏页面。")
     print(f"  电脑浏览器游玩：http://127.0.0.1:{port}")
-    print(f"  安卓 APK / 其他设备（同一 WiFi）连接地址：http://{ip}:{port}")
+    if LAN_MODE:
+        print(f"  安卓 APK / 其他设备（同一 WiFi）连接地址：http://{ip}:{port}?token={API_TOKEN}")
+        print(f"  访问令牌：{API_TOKEN}（可用环境变量 RULEBOOK_TOKEN 固定）")
+        print("  请只在可信网络内开启局域网模式。")
+    else:
+        print("  默认仅监听本机 127.0.0.1；需局域网游玩请设置 RULEBOOK_HOST=0.0.0.0")
     print("  提示：首次使用本地真模型，请点击网页右上角「模型部署」一键拉取。")
     print("  关闭本窗口即可停止游戏服务。")
     print("=" * 68 + "\n")
@@ -85,7 +90,8 @@ def main():
     if reuse:
         while True:
             time.sleep(3600)
-    uvicorn.run("app.main:app", host="0.0.0.0", port=port, reload=False, log_level="info")
+    sys.stdout.flush()  # 无 tty / 重定向启动时也保证含令牌的横幅先打印
+    uvicorn.run("app.main:app", host=DEFAULT_HOST, port=port, reload=False, log_level="info")
 
 
 if __name__ == "__main__":

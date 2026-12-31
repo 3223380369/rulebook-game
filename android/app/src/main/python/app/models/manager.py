@@ -6,9 +6,11 @@
 """
 from __future__ import annotations
 
+import atexit
 import asyncio
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +25,54 @@ from app.config import RUNTIME_DIR, save_models_config
 
 TASKS: dict[str, dict[str, Any]] = {}
 _PROCS: dict[int, subprocess.Popen] = {}
+
+
+def stop_all_servers() -> int:
+    """显式关停本进程拉起的全部 llama-server（退出时由 atexit 自动调用）。"""
+    stopped = 0
+    for port, proc in list(_PROCS.items()):
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:  # noqa: BLE001
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+            stopped += 1
+        _PROCS.pop(port, None)
+    return stopped
+
+
+atexit.register(stop_all_servers)
+
+
+def _safe_extract(zf: zipfile.ZipFile, dest_dir: Path) -> None:
+    """解压前逐条校验路径，阻断 Zip Slip（绝对路径 / .. 逃逸 / 符号链接）。"""
+    root = dest_dir.resolve()
+    for info in zf.infolist():
+        name = info.filename
+        if name.startswith("/") or name.startswith("\\") or re.match(r"^[A-Za-z]:", name):
+            raise RuntimeError(f"压缩包内存在绝对路径条目：{name}")
+        # Windows 上 zip 也可能用反斜杠做分隔符
+        parts = name.replace("\\", "/").split("/")
+        if ".." in parts:
+            raise RuntimeError(f"压缩包内存在路径逃逸条目：{name}")
+        target = (root / Path(*parts)).resolve()
+        if not (target == root or root in target.parents):
+            raise RuntimeError(f"压缩包条目越出解压目录：{name}")
+        # 拒绝符号链接条目（Unix 下 external_attr 高位有 S_IFLNK）
+        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+            raise RuntimeError(f"压缩包内存在符号链接条目：{name}")
+
+
+def assert_gguf(path: Path) -> None:
+    """校验 GGUF 魔数，避免把下载失败的 HTML/错误页当作模型权重落盘。"""
+    with open(path, "rb") as fp:
+        magic = fp.read(4)
+    if magic != b"GGUF":
+        raise RuntimeError(f"{path.name} 不是有效的 GGUF 文件（魔数为 {magic!r}），疑似下载到了错误页面")
 
 
 def _task(tid: str) -> dict:
@@ -131,6 +181,7 @@ async def _ensure_llama_binary(cfg: dict, tid: str) -> Path:
     dest_dir = RUNTIME_DIR / "llama" / tag
     dest_dir.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path) as zf:
+        _safe_extract(zf, dest_dir)   # 先校验再解压，阻断 Zip Slip
         zf.extractall(dest_dir)
     found = find_llama_binary()
     if not found:
@@ -146,6 +197,7 @@ async def _ensure_llama_binary(cfg: dict, tid: str) -> Path:
 async def _ensure_gguf(cfg: dict, repo: str, filename: str, tid: str) -> Path:
     dest = RUNTIME_DIR / "gguf" / filename
     if dest.exists() and dest.stat().st_size > 10 * 1024 * 1024:
+        assert_gguf(dest)
         return dest
     mirrors = [cfg["llamacpp"].get("hf_mirror"), cfg["llamacpp"].get("hf_official")]
     last_err: Exception | None = None
@@ -154,6 +206,12 @@ async def _ensure_gguf(cfg: dict, repo: str, filename: str, tid: str) -> Path:
         try:
             log_task(tid, f"从 {m} 下载模型 {filename}…")
             await _download_file(url, dest, tid, filename)
+            try:
+                assert_gguf(dest)
+            except RuntimeError:
+                # 错误页/残缺包不能留着当缓存，删掉后换源重试
+                dest.unlink(missing_ok=True)
+                raise
             return dest
         except Exception as e:  # noqa: BLE001
             last_err = e
@@ -169,6 +227,7 @@ def start_llama_servers(cfg: dict, slot_models: dict[str, str], port_map: dict[s
             continue
         fname = slot_models[model_key]
         model_path = gguf_dir / fname
+        assert_gguf(model_path)
         log_file = open(RUNTIME_DIR / f"llama-{port}.log", "a", encoding="utf-8")
         cmd = [str(binary), "-m", str(model_path), "--host", lc.get("host", "127.0.0.1"),
                "--port", str(port), "-c", str(lc.get("ctx_size", 4096)),
@@ -233,8 +292,6 @@ async def run_auto_setup(cfg: dict, mode: str, provider: str) -> dict:
             # 按 GGUF 文件去重分配端口（同一模型权重共用一个本地进程，节省内存）
             gguf_ports: dict[str, int] = {}
             p_cur = int(cfg["llamacpp"].get("base_port", 11501))
-            for fname in gguf_for_model.values():
-                pass
             for m in needed_models:
                 fname = gguf_for_model[m][1]
                 if fname not in gguf_ports:
